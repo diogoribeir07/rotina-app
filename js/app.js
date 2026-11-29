@@ -12,7 +12,7 @@ import {
   saveAppState,
   saveSyncMeta
 } from "./core/db.js";
-import { GitHubStore, syncWithGitHub } from "./core/github-sync.js";
+import { GitHubStore, markAllSeen, normalizeMeta, stampLocalChanges, syncWithGitHub } from "./core/github-sync.js";
 import { computeConsistencyScore } from "./core/ewma.js";
 import { isHardDay } from "./core/synergies.js";
 import { renderTodayView } from "./views/today-view.js";
@@ -294,6 +294,25 @@ function buildViewContext() {
       appState = await saveAppState(nextState);
       renderAll();
       scheduleSync();
+    },
+    wipeCollections: async (cols, toastMsg) => {
+      const cfg = loadCloudConfig();
+      const store = new GitHubStore(cfg);
+      const meta = normalizeMeta(syncMeta, store.isConfigured() ? store.repoKey() : "");
+      // Garante que todos os IDs atuais viram tombstones (evita ressurreição no sync GitHub)
+      markAllSeen(appState, meta);
+      (cols || []).forEach((col) => {
+        if (Array.isArray(appState[col])) appState[col] = [];
+      });
+      stampLocalChanges(appState, meta, Date.now());
+      syncMeta = meta;
+      appState = await saveAppState(appState);
+      await saveSyncMeta(syncMeta);
+      renderAll();
+      if (toastMsg) showToast(toastMsg);
+      if (store.isConfigured() && navigator.onLine) {
+        await triggerSync(true);
+      }
     }
   };
 }
@@ -417,7 +436,7 @@ function handleQuickUrlParams() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=6").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=7").catch(() => {});
   }
 }
 

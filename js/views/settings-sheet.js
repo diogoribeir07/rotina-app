@@ -17,7 +17,7 @@ function esc(str) {
 }
 
 export function showSettingsSheet(ctx) {
-  const { state, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState } = ctx;
+  const { state, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState, wipeCollections } = ctx;
   const cfg = loadCloudConfig();
   const s = state.settings;
   const defaults = [
@@ -179,23 +179,14 @@ export function showSettingsSheet(ctx) {
       if (act === "close") return closeSheet();
       if (act === "reset-reading") {
         if (!window.confirm("Apagar TODOS os livros, páginas lidas e notas? Esta ação não pode ser desfeita.")) return;
-        const next = Object.assign({}, state, { books: [], readingLogs: [] });
-        await replaceFullState(next);
         closeSheet();
-        showToast("Leitura limpa");
+        await wipeCollections(["books", "readingLogs"], "Leitura limpa");
         return;
       }
       if (act === "reset-all") {
         if (!window.confirm("Apagar TODOS os registos (água, treinos, corridas, mobilidade, leitura)? As Definições, Rotinas Guardadas e a ligação GitHub ficam. Esta ação não pode ser desfeita.")) return;
-        const fresh = createEmptyState();
-        const next = Object.assign({}, fresh, {
-          settings: state.settings,
-          settings_updated_at: state.settings_updated_at,
-          workoutTemplates: state.workoutTemplates
-        });
-        await replaceFullState(next);
         closeSheet();
-        showToast("Todos os registos apagados");
+        await wipeCollections(["waterLogs", "workouts", "runs", "mobilityLogs", "books", "readingLogs", "dailyFlags"], "Todos os registos apagados");
         return;
       }
       if (act === "export-json") {
