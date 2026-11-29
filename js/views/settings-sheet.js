@@ -47,7 +47,7 @@ export function showSettingsSheet(ctx) {
           </div>
           <div class="field">
             <label for="gh-repo">Repositório Privado</label>
-            <input id="gh-repo" type="text" value="${esc(cfg.github_repo)}" placeholder="financas-data" />
+            <input id="gh-repo" type="text" value="${esc(cfg.github_repo)}" placeholder="rotina-data" />
           </div>
         </div>
         <div class="field-grid-2">

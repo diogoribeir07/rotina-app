@@ -635,13 +635,19 @@
   border-top: 1px solid var(--border-strong);
   border-top-left-radius: 24px;
   border-top-right-radius: 24px;
-  padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
+  padding: 14px 16px calc(24px + env(safe-area-inset-bottom));
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;
   transform: translateY(16px);
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sheet-panel > * {
+  flex-shrink: 0;
 }
 
 .sheet-root.open .sheet-panel {
