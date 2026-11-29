@@ -12,7 +12,7 @@ import {
   saveAppState,
   saveSyncMeta
 } from "./core/db.js";
-import { GitHubStore, markAllSeen, normalizeMeta, stampLocalChanges, syncWithGitHub } from "./core/github-sync.js";
+import { GitHubStore, forcePushToGitHub, markAllSeen, normalizeMeta, stampLocalChanges, syncWithGitHub } from "./core/github-sync.js";
 import { computeConsistencyScore } from "./core/ewma.js";
 import { isHardDay } from "./core/synergies.js";
 import { renderTodayView } from "./views/today-view.js";
@@ -299,7 +299,6 @@ function buildViewContext() {
       const cfg = loadCloudConfig();
       const store = new GitHubStore(cfg);
       const meta = normalizeMeta(syncMeta, store.isConfigured() ? store.repoKey() : "");
-      // Garante que todos os IDs atuais viram tombstones (evita ressurreição no sync GitHub)
       markAllSeen(appState, meta);
       (cols || []).forEach((col) => {
         if (Array.isArray(appState[col])) appState[col] = [];
@@ -309,9 +308,85 @@ function buildViewContext() {
       appState = await saveAppState(appState);
       await saveSyncMeta(syncMeta);
       renderAll();
-      if (toastMsg) showToast(toastMsg);
       if (store.isConfigured() && navigator.onLine) {
-        await triggerSync(true);
+        try {
+          const res = await forcePushToGitHub({ store, state: appState, meta: syncMeta, deviceName: cfg.device_name || "iPhone" });
+          syncMeta = res.meta;
+          await saveSyncMeta(syncMeta);
+          syncStatus = "ok";
+          renderHeader();
+          showToast(`${toastMsg || "Limpo"} (cloud atualizada)`);
+        } catch (err) {
+          syncStatus = "err";
+          renderHeader();
+          showToast(`${toastMsg || "Limpo localmente"} · erro cloud: ${err.message}`);
+        }
+      } else if (toastMsg) {
+        showToast(toastMsg);
+      }
+    },
+    setTodayReadingPages: async (targetPages) => {
+      const today = todayIso();
+      const pages = Math.max(0, Math.round(Number(targetPages) || 0));
+      const cfg = loadCloudConfig();
+      const store = new GitHubStore(cfg);
+      const meta = normalizeMeta(syncMeta, store.isConfigured() ? store.repoKey() : "");
+      markAllSeen(appState, meta);
+      appState.readingLogs = (appState.readingLogs || []).filter((l) => !l || l.date !== today);
+      if (pages > 0) {
+        appState.readingLogs.push({
+          id: newId("rl"),
+          date: today,
+          time: nowTimeHM(),
+          book_id: null,
+          pages_read: pages,
+          start_page: 0,
+          end_page: pages,
+          duration_sec: 0,
+          mode: "manual_fix",
+          updated_at: Date.now()
+        });
+      }
+      stampLocalChanges(appState, meta, Date.now());
+      syncMeta = meta;
+      appState = await saveAppState(appState);
+      await saveSyncMeta(syncMeta);
+      renderAll();
+      if (store.isConfigured() && navigator.onLine) {
+        try {
+          const res = await forcePushToGitHub({ store, state: appState, meta: syncMeta, deviceName: cfg.device_name || "iPhone" });
+          syncMeta = res.meta;
+          await saveSyncMeta(syncMeta);
+          syncStatus = "ok";
+          renderHeader();
+          showToast(`Páginas de hoje definidas para ${pages} (cloud atualizada)`);
+        } catch (err) {
+          showToast(`Definido localmente (${pages} pág.) · erro cloud: ${err.message}`);
+        }
+      } else {
+        showToast(`Páginas de hoje definidas para ${pages}`);
+      }
+    },
+    forcePushCloud: async () => {
+      const cfg = loadCloudConfig();
+      const store = new GitHubStore(cfg);
+      if (!store.isConfigured()) {
+        showToast("Configura o GitHub acima primeiro");
+        return false;
+      }
+      try {
+        const res = await forcePushToGitHub({ store, state: appState, meta: syncMeta, deviceName: cfg.device_name || "iPhone" });
+        syncMeta = res.meta;
+        await saveSyncMeta(syncMeta);
+        syncStatus = "ok";
+        renderHeader();
+        showToast("Cloud sobrescrita com este dispositivo!");
+        return true;
+      } catch (err) {
+        syncStatus = "err";
+        renderHeader();
+        showToast(err.message || "Erro ao enviar para a cloud");
+        return false;
       }
     }
   };
@@ -436,7 +511,7 @@ function handleQuickUrlParams() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=7").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=8").catch(() => {});
   }
 }
 

@@ -6,7 +6,7 @@ import { icon } from "../icons-svg.js";
 import { loadCloudConfig, saveCloudConfig } from "../core/db.js";
 import { GitHubStore } from "../core/github-sync.js";
 import { exportStateAsJson, parseImportedBackup } from "../services/export-service.js";
-import { createEmptyState } from "../core/schema.js";
+import { getDailyReadingSummary } from "../core/synergies.js";
 
 function esc(str) {
   return String(str ?? "")
@@ -17,7 +17,8 @@ function esc(str) {
 }
 
 export function showSettingsSheet(ctx) {
-  const { state, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState, wipeCollections } = ctx;
+  const { state, today, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState, wipeCollections, setTodayReadingPages, forcePushCloud } = ctx;
+  const todayPages = getDailyReadingSummary(today, state).pages;
   const cfg = loadCloudConfig();
   const s = state.settings;
   const defaults = [
@@ -133,15 +134,32 @@ export function showSettingsSheet(ctx) {
         </div>
       </section>
 
-      <!-- LIMPAR DADOS -->
-      <section class="card" style="padding:14px;border-color:rgba(255,69,58,0.35);">
-        <div class="card-label" style="color:var(--c-danger);">${icon("trash", 15)} Limpar Dados</div>
-        <div class="sub-banner-meta">Mantém as tuas Definições e a ligação GitHub. Se a Cloud estiver ligada, a limpeza é sincronizada para os outros dispositivos.</div>
-        <div class="btn-row">
-          <button class="btn btn-sm" data-act="reset-reading">Limpar Leitura</button>
-          <button class="btn btn-sm" style="color:var(--c-danger);border-color:rgba(255,69,58,0.45);" data-act="reset-all">Apagar Todos os Registos</button>
+      <!-- MANUTENÇÃO / CORREÇÃO MANUAL (FECHADO POR DEFEITO — USO OCASIONAL) -->
+      <details class="card" style="padding:14px;border-color:rgba(255,69,58,0.28);">
+        <summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--text-secondary);list-style:none;display:flex;align-items:center;justify-content:space-between;min-height:36px;">
+          <span>${icon("settings", 14)} Manutenção &amp; Correção Manual</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:600;">Uso ocasional</span>
+        </summary>
+
+        <div class="list-stack" style="margin-top:12px;">
+          <div class="field">
+            <label for="fix-today-pages">Corrigir páginas lidas hoje (atual: ${todayPages} pág.)</label>
+            <div style="display:flex;gap:8px;">
+              <input id="fix-today-pages" type="number" inputmode="numeric" min="0" value="${todayPages}" />
+              <button class="btn btn-sm btn-solid" style="flex:0 0 auto;--accent:var(--c-reading)" data-act="fix-today-pages">Aplicar</button>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-sm" data-act="reset-reading">Limpar Leitura</button>
+            <button class="btn btn-sm" style="color:var(--c-danger);border-color:rgba(255,69,58,0.45);" data-act="reset-all">Apagar Tudo</button>
+          </div>
+
+          <button class="btn btn-sm" data-act="force-push-cloud">
+            ${icon("cloud", 14)} Forçar Envio p/ GitHub (Sobrescrever Cloud)
+          </button>
         </div>
-      </section>
+      </details>
     `;
 
     function readFormCfg() {
@@ -177,6 +195,18 @@ export function showSettingsSheet(ctx) {
       const msgBox = panel.querySelector("#gh-test-msg");
 
       if (act === "close") return closeSheet();
+      if (act === "fix-today-pages") {
+        const val = Math.max(0, Math.round(Number(panel.querySelector("#fix-today-pages").value) || 0));
+        closeSheet();
+        await setTodayReadingPages(val);
+        return;
+      }
+      if (act === "force-push-cloud") {
+        if (!window.confirm("Sobrescrever o ficheiro da cloud GitHub com os dados deste dispositivo?")) return;
+        closeSheet();
+        await forcePushCloud();
+        return;
+      }
       if (act === "reset-reading") {
         if (!window.confirm("Apagar TODOS os livros, páginas lidas e notas? Esta ação não pode ser desfeita.")) return;
         closeSheet();

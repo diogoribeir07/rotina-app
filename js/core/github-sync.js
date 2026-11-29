@@ -449,3 +449,32 @@ export async function syncWithGitHub({ store, state, meta, deviceName = "iPhone"
   }
   throw new Error("Não foi possível resolver conflito após várias tentativas.");
 }
+
+/**
+ * Sobrescreve diretamente o ficheiro remoto com o estado local (para limpezas/correções manuais).
+ * Gera tombstones para todos os IDs que existiam na cloud e foram removidos localmente,
+ * impedindo que outros dispositivos voltem a ressuscitar registos antigos.
+ */
+export async function forcePushToGitHub({ store, state, meta, deviceName = "iPhone", now = Date.now() }) {
+  const normMeta = normalizeMeta(meta, store.repoKey());
+  const { snapshot: remoteSnap, sha } = await store.read();
+  const clock = Math.max(now, (Number(normMeta.maxStamp) || 0) + 1, maxStamp(remoteSnap) + 1);
+
+  COLLECTIONS.forEach((col) => {
+    const localIds = new Set((state[col] || []).filter((e) => e && e.id != null).map((e) => String(e.id)));
+    if (remoteSnap && Array.isArray(remoteSnap[col])) {
+      remoteSnap[col].forEach((re) => {
+        if (re && re.id != null && !localIds.has(String(re.id))) {
+          normMeta.tombstones[col][String(re.id)] = clock;
+        }
+      });
+    }
+  });
+
+  state.settings_updated_at = clock;
+  normMeta.maxStamp = clock;
+  markAllSeen(state, normMeta);
+  const pushSnap = buildSnapshot(state, normMeta, deviceName);
+  await store.write(pushSnap, sha, `Correção manual (${deviceName})`);
+  return { state, meta: normMeta, pushed: true };
+}
