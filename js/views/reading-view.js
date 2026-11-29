@@ -68,6 +68,7 @@ export function renderReadingView(container, ctx) {
             ` : `
               <span class="synergy-badge" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);">Concluído ${esc(book.finished_date || "")}</span>
             `}
+            <button class="btn btn-sm" style="flex:0 0 auto;min-width:44px;" data-action="edit-book" data-id="${esc(book.id)}" aria-label="Editar livro">${icon("edit", 15)}</button>
             <button class="btn btn-sm" style="flex:0 0 auto;min-width:44px;" data-action="notes" data-id="${esc(book.id)}" aria-label="Notas">${icon("note", 15)}</button>
             <button class="btn btn-sm" style="flex:0 0 auto;min-width:44px;" data-action="delete-book" data-id="${esc(book.id)}" aria-label="Apagar livro">${icon("trash", 15)}</button>
           </div>
@@ -95,6 +96,7 @@ export function renderReadingView(container, ctx) {
     else if (act === "update-page") actions.openUpdatePageSheet(btn.dataset.id);
     else if (act === "timer") actions.openReadingTimerSheet(btn.dataset.id);
     else if (act === "notes") actions.openBookNotesSheet(btn.dataset.id);
+    else if (act === "edit-book") actions.openEditBookSheet(btn.dataset.id);
     else if (act === "start-book") {
       const b = state.books.find((x) => x.id === btn.dataset.id);
       if (b) {
@@ -105,14 +107,228 @@ export function renderReadingView(container, ctx) {
         actions.commitState("Livro movido para A Ler");
       }
     } else if (act === "delete-book") {
-      actions.deleteItem("books", btn.dataset.id, "Livro removido");
+      const b = state.books.find((x) => x.id === btn.dataset.id);
+      const logCount = (state.readingLogs || []).filter((l) => l && l.book_id === btn.dataset.id).length;
+      const msg = `Apagar "${b ? b.title : "livro"}"${logCount ? ` e o seu histórico (${logCount} registo${logCount === 1 ? "" : "s"} de páginas)` : ""}?`;
+      if (!window.confirm(msg)) return;
+      state.books = state.books.filter((x) => x.id !== btn.dataset.id);
+      state.readingLogs = (state.readingLogs || []).filter((l) => !l || l.book_id !== btn.dataset.id);
+      actions.commitState("Livro e histórico removidos");
     }
   };
 }
 
+/**
+ * Corrige o histórico de páginas de um livro quando a página atual é baixada manualmente.
+ * Sem isto, a reconciliação do sync (`reconcileBooksFromReadingLogs`) voltaria a subir a página.
+ * - Registos que começam em/após `newPage` são removidos;
+ * - Registos que atravessam `newPage` são cortados (end_page = newPage).
+ */
+export function correctReadingLogsForBook(readingLogs, bookId, newPage) {
+  const target = Math.max(0, Number(newPage) || 0);
+  const out = [];
+  (readingLogs || []).forEach((log) => {
+    if (!log || log.book_id !== bookId) {
+      out.push(log);
+      return;
+    }
+    const start = Number(log.start_page) || 0;
+    const end = Number(log.end_page) || 0;
+    if (end <= target) {
+      out.push(log);
+      return;
+    }
+    if (start >= target) return; // registo totalmente acima da nova página -> remove
+    const pages = target - start;
+    if (pages <= 0) return;
+    out.push(Object.assign({}, log, { end_page: target, pages_read: pages, updated_at: Date.now() }));
+  });
+  return out;
+}
+
+const SHELF_LABELS = { reading: "A Ler", want: "Quero Ler", finished: "Lidos" };
+
+/** Folha Editar Livro: título, autor, páginas, página atual, estante, datas, ISBN, capa + histórico */
+export function showEditBookSheet(bookId, ctx) {
+  const { state, uiState, openSheet, closeSheet, commitState } = ctx;
+  const book = (state.books || []).find((b) => b.id === bookId);
+  if (!book) return;
+
+  function renderPanel(panel) {
+    const logs = (state.readingLogs || [])
+      .filter((l) => l && l.book_id === book.id)
+      .slice()
+      .sort((a, b) => `${b.date} ${b.time || ""}`.localeCompare(`${a.date} ${a.time || ""}`));
+    const status = book.status || "reading";
+
+    panel.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title">Editar Livro</h2>
+        <button class="icon-btn" style="width:44px;height:44px;" data-act="close" aria-label="Fechar">${icon("close", 18)}</button>
+      </div>
+
+      <div class="field">
+        <label for="ed-title">Título</label>
+        <input id="ed-title" type="text" value="${esc(book.title)}" />
+      </div>
+      <div class="field">
+        <label for="ed-author">Autor</label>
+        <input id="ed-author" type="text" value="${esc(book.author || "")}" placeholder="Autor" />
+      </div>
+
+      <div class="field">
+        <label>Estante</label>
+        <div class="segmented" role="radiogroup">
+          ${["want", "reading", "finished"].map((s) => `
+            <button class="seg-btn ${status === s ? "active" : ""}" data-ed-status="${s}" data-accent="reading" type="button">${SHELF_LABELS[s]}</button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="field-grid-2">
+        <div class="field">
+          <label for="ed-current">Página atual</label>
+          <input id="ed-current" type="number" inputmode="numeric" min="0" value="${Number(book.current_page || 0)}" />
+        </div>
+        <div class="field">
+          <label for="ed-total">Total de páginas</label>
+          <input id="ed-total" type="number" inputmode="numeric" min="1" value="${Number(book.total_pages || 0)}" />
+        </div>
+      </div>
+      <div id="ed-hint" class="status-box" style="display:none;"></div>
+
+      <div class="field-grid-2">
+        <div class="field">
+          <label for="ed-started">Comecei em</label>
+          <input id="ed-started" type="date" value="${esc(book.started_date || "")}" />
+        </div>
+        <div class="field">
+          <label for="ed-finished">Terminei em</label>
+          <input id="ed-finished" type="date" value="${esc(book.finished_date || "")}" />
+        </div>
+      </div>
+
+      <div class="field-grid-2">
+        <div class="field">
+          <label for="ed-isbn">ISBN</label>
+          <input id="ed-isbn" type="text" value="${esc(book.isbn || "")}" placeholder="978..." />
+        </div>
+        <div class="field">
+          <label for="ed-cover">Capa (URL)</label>
+          <input id="ed-cover" type="url" value="${esc(book.cover_url || "")}" placeholder="https://..." />
+        </div>
+      </div>
+
+      <button class="btn btn-solid" style="--accent:var(--c-reading)" data-act="save">${icon("check", 16)} Guardar Alterações</button>
+
+      <div class="field">
+        <label>Histórico de páginas (${logs.length})</label>
+        ${logs.length > 0 ? `
+          <div class="list-stack">
+            ${logs.map((l) => `
+              <div class="log-item">
+                <div class="sub-banner-info">
+                  <div class="sub-banner-title tabular">+${Number(l.pages_read || 0)} pág. · ${Number(l.start_page || 0)} → ${Number(l.end_page || 0)}</div>
+                  <div class="sub-banner-meta tabular">${esc(l.date)}${l.time ? ` · ${esc(l.time)}` : ""}${l.duration_sec ? ` · ${Math.round(Number(l.duration_sec) / 60)} min` : ""}</div>
+                </div>
+                <button class="icon-btn" style="width:44px;height:44px;" data-act="del-log" data-log-id="${esc(l.id)}" aria-label="Apagar registo">${icon("trash", 15)}</button>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="empty-state">Sem registos de páginas neste livro.</div>`}
+      </div>
+    `;
+
+    let pickedStatus = status;
+    const curInp = panel.querySelector("#ed-current");
+    const totInp = panel.querySelector("#ed-total");
+    const hint = panel.querySelector("#ed-hint");
+
+    function updateHint() {
+      const cur = Math.max(0, Number(curInp.value) || 0);
+      const prev = Number(book.current_page) || 0;
+      const affected = logs.filter((l) => (Number(l.end_page) || 0) > cur).length;
+      if (cur < prev && affected > 0) {
+        hint.style.display = "block";
+        hint.className = "status-box";
+        hint.textContent = `Ao baixar para a pág. ${cur}, ${affected} registo${affected === 1 ? "" : "s"} do histórico acima desta página ${affected === 1 ? "será corrigido" : "serão corrigidos"}.`;
+      } else {
+        hint.style.display = "none";
+      }
+    }
+    curInp.oninput = updateHint;
+
+    panel.onclick = (e) => {
+      const stBtn = e.target.closest("[data-ed-status]");
+      if (stBtn) {
+        pickedStatus = stBtn.dataset.edStatus;
+        panel.querySelectorAll("[data-ed-status]").forEach((b) => b.classList.toggle("active", b === stBtn));
+        if (pickedStatus === "finished" && Number(totInp.value) > 0) {
+          curInp.value = String(Number(totInp.value));
+          if (!panel.querySelector("#ed-finished").value) panel.querySelector("#ed-finished").value = todayIso();
+        }
+        if (pickedStatus === "reading" && !panel.querySelector("#ed-started").value) {
+          panel.querySelector("#ed-started").value = todayIso();
+        }
+        updateHint();
+        return;
+      }
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (act === "close") return closeSheet();
+
+      if (act === "del-log") {
+        const logId = btn.dataset.logId;
+        if (!window.confirm("Apagar este registo de páginas?")) return;
+        state.readingLogs = (state.readingLogs || []).filter((l) => !l || l.id !== logId);
+        commitState("Registo apagado");
+        renderPanel(panel);
+        return;
+      }
+
+      if (act === "save") {
+        const title = panel.querySelector("#ed-title").value.trim();
+        if (!title) {
+          panel.querySelector("#ed-title").focus();
+          return;
+        }
+        const total = Math.max(1, Number(totInp.value) || Number(book.total_pages) || 1);
+        const current = Math.min(total, Math.max(0, Number(curInp.value) || 0));
+        const prevPage = Number(book.current_page) || 0;
+
+        if (current < prevPage) {
+          state.readingLogs = correctReadingLogsForBook(state.readingLogs, book.id, current);
+        }
+
+        book.title = title;
+        book.author = panel.querySelector("#ed-author").value.trim();
+        book.total_pages = total;
+        book.current_page = current;
+        book.status = pickedStatus;
+        book.isbn = panel.querySelector("#ed-isbn").value.trim();
+        book.cover_url = sanitizeCoverUrl(panel.querySelector("#ed-cover").value.trim());
+        book.started_date = panel.querySelector("#ed-started").value || (pickedStatus === "reading" ? todayIso() : book.started_date || null);
+        book.finished_date = pickedStatus === "finished"
+          ? (panel.querySelector("#ed-finished").value || todayIso())
+          : (panel.querySelector("#ed-finished").value || null);
+        book.updated_at = Date.now();
+
+        if (uiState) uiState.readingSubTab = pickedStatus;
+        closeSheet();
+        commitState("Livro atualizado");
+      }
+    };
+  }
+
+  openSheet((panel) => renderPanel(panel));
+}
+
 /** Folha Adicionar Livro com Cascata Google Books + Open Library + Edição Manual */
 export function showAddBookSheet(ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
+  const { state, uiState, openSheet, closeSheet, commitState } = ctx;
+  const defaultShelf = ["reading", "want", "finished"].includes(uiState?.readingSubTab) ? uiState.readingSubTab : "reading";
   let searchResults = [];
 
   openSheet((panel) => {
@@ -151,9 +367,9 @@ export function showAddBookSheet(ctx) {
         <div class="field">
           <label for="bk-status">Estante</label>
           <select id="bk-status">
-            <option value="reading">A Ler</option>
-            <option value="want">Quero Ler</option>
-            <option value="finished">Concluído</option>
+            <option value="reading" ${defaultShelf === "reading" ? "selected" : ""}>A Ler</option>
+            <option value="want" ${defaultShelf === "want" ? "selected" : ""}>Quero Ler</option>
+            <option value="finished" ${defaultShelf === "finished" ? "selected" : ""}>Concluído</option>
           </select>
         </div>
         <div class="field">
@@ -237,8 +453,10 @@ export function showAddBookSheet(ctx) {
           notes: [],
           updated_at: Date.now()
         });
+        // Mostra logo a estante onde o livro foi guardado (antes ficava escondido noutra aba)
+        if (uiState) uiState.readingSubTab = status;
         closeSheet();
-        commitState("Livro adicionado à estante");
+        commitState(`Livro adicionado a ${status === "want" ? "Quero Ler" : status === "finished" ? "Lidos" : "A Ler"}`);
       }
     };
   });
@@ -272,8 +490,12 @@ export function showUpdatePageSheet(bookId, ctx) {
 
     inp.oninput = () => {
       const val = Number(inp.value) || 0;
-      const diff = Math.max(0, val - (Number(book.current_page) || 0));
-      preview.textContent = `+${diff} páginas lidas nesta atualização`;
+      const prev = Number(book.current_page) || 0;
+      if (val < prev) {
+        preview.textContent = `Correção: volta à pág. ${val} (histórico acima desta página é ajustado)`;
+      } else {
+        preview.textContent = `+${val - prev} páginas lidas nesta atualização`;
+      }
     };
 
     panel.onclick = (e) => {
@@ -285,6 +507,15 @@ export function showUpdatePageSheet(bookId, ctx) {
         const total = Number(book.total_pages) || 0;
         const endPage = Math.max(0, total > 0 ? Math.min(total, Number(inp.value) || 0) : (Number(inp.value) || 0));
         const delta = Math.max(0, endPage - startPage);
+
+        if (endPage < startPage) {
+          // Correção para baixo: ajusta histórico para o sync não voltar a subir a página
+          state.readingLogs = correctReadingLogsForBook(state.readingLogs, book.id, endPage);
+          if (book.status === "finished" && total > 0 && endPage < total) {
+            book.status = "reading";
+            book.finished_date = null;
+          }
+        }
 
         book.current_page = endPage;
         if (total > 0 && endPage >= total) {
@@ -308,7 +539,7 @@ export function showUpdatePageSheet(bookId, ctx) {
           });
         }
         closeSheet();
-        commitState(delta > 0 ? `+${delta} páginas registadas!` : "Página atualizada");
+        commitState(delta > 0 ? `+${delta} páginas registadas!` : endPage < startPage ? `Página corrigida para ${endPage}` : "Página atualizada");
       }
     };
   });

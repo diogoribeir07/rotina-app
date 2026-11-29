@@ -6,6 +6,7 @@ import { icon } from "../icons-svg.js";
 import { loadCloudConfig, saveCloudConfig } from "../core/db.js";
 import { GitHubStore } from "../core/github-sync.js";
 import { exportStateAsJson, parseImportedBackup } from "../services/export-service.js";
+import { createEmptyState } from "../core/schema.js";
 
 function esc(str) {
   return String(str ?? "")
@@ -131,6 +132,16 @@ export function showSettingsSheet(ctx) {
           </label>
         </div>
       </section>
+
+      <!-- LIMPAR DADOS -->
+      <section class="card" style="padding:14px;border-color:rgba(255,69,58,0.35);">
+        <div class="card-label" style="color:var(--c-danger);">${icon("trash", 15)} Limpar Dados</div>
+        <div class="sub-banner-meta">Mantém as tuas Definições e a ligação GitHub. Se a Cloud estiver ligada, a limpeza é sincronizada para os outros dispositivos.</div>
+        <div class="btn-row">
+          <button class="btn btn-sm" data-act="reset-reading">Limpar Leitura</button>
+          <button class="btn btn-sm" style="color:var(--c-danger);border-color:rgba(255,69,58,0.45);" data-act="reset-all">Apagar Todos os Registos</button>
+        </div>
+      </section>
     `;
 
     function readFormCfg() {
@@ -166,6 +177,27 @@ export function showSettingsSheet(ctx) {
       const msgBox = panel.querySelector("#gh-test-msg");
 
       if (act === "close") return closeSheet();
+      if (act === "reset-reading") {
+        if (!window.confirm("Apagar TODOS os livros, páginas lidas e notas? Esta ação não pode ser desfeita.")) return;
+        const next = Object.assign({}, state, { books: [], readingLogs: [] });
+        await replaceFullState(next);
+        closeSheet();
+        showToast("Leitura limpa");
+        return;
+      }
+      if (act === "reset-all") {
+        if (!window.confirm("Apagar TODOS os registos (água, treinos, corridas, mobilidade, leitura)? As Definições, Rotinas Guardadas e a ligação GitHub ficam. Esta ação não pode ser desfeita.")) return;
+        const fresh = createEmptyState();
+        const next = Object.assign({}, fresh, {
+          settings: state.settings,
+          settings_updated_at: state.settings_updated_at,
+          workoutTemplates: state.workoutTemplates
+        });
+        await replaceFullState(next);
+        closeSheet();
+        showToast("Todos os registos apagados");
+        return;
+      }
       if (act === "export-json") {
         exportStateAsJson(state);
         showToast("Backup JSON transferido");

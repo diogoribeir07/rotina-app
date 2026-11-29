@@ -32,6 +32,7 @@ import {
   renderReadingView,
   showAddBookSheet,
   showBookNotesSheet,
+  showEditBookSheet,
   showReadingTimerSheet,
   showUpdatePageSheet
 } from "./views/reading-view.js";
@@ -272,6 +273,7 @@ const actions = {
   openUpdatePageSheet: (bookId) => showUpdatePageSheet(bookId, buildViewContext()),
   openReadingTimerSheet: (bookId) => showReadingTimerSheet(bookId, buildViewContext()),
   openBookNotesSheet: (bookId) => showBookNotesSheet(bookId, buildViewContext()),
+  openEditBookSheet: (bookId) => showEditBookSheet(bookId, buildViewContext()),
   openSettings: () => showSettingsSheet(buildViewContext())
 };
 
@@ -415,7 +417,7 @@ function handleQuickUrlParams() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=5").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=6").catch(() => {});
   }
 }
 
