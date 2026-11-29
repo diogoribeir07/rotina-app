@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.txt
+*.xlsx
+.vscode/
+.idea/
+.DS_Store

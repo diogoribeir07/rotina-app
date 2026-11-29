@@ -1,0 +1,462 @@
+/**
+ * reading-view.js — Aba "Leitura" (Âmbar Quente #FBBF24): Estante, API de Livros, Página Atual, Timer e Notas.
+ */
+
+import { icon } from "../icons-svg.js";
+import { formatClockMMSS, newId, nowTimeHM, todayIso } from "../core/schema.js";
+import { getBookProjection, getDailyReadingSummary } from "../core/synergies.js";
+import { sanitizeCoverUrl, searchBooksOnline } from "../services/books-api.js";
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function renderReadingView(container, ctx) {
+  const { state, today, uiState, actions } = ctx;
+  const shelf = uiState.readingSubTab || "reading";
+  const todaySummary = getDailyReadingSummary(today, state);
+  const allBooks = (state.books || []).slice().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+  const filtered = allBooks.filter((b) => (b.status || "reading") === shelf);
+
+  container.innerHTML = `
+    <div class="segmented" role="tablist">
+      <button class="seg-btn ${shelf === "reading" ? "active" : ""}" data-shelf="reading" data-accent="reading">A Ler</button>
+      <button class="seg-btn ${shelf === "want" ? "active" : ""}" data-shelf="want" data-accent="reading">Quero Ler</button>
+      <button class="seg-btn ${shelf === "finished" ? "active" : ""}" data-shelf="finished" data-accent="reading">Lidos</button>
+    </div>
+
+    <div class="header-top">
+      <span class="synergy-badge tabular" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);">
+        Hoje: +${todaySummary.pages} pág.${todaySummary.minutes ? ` · ${todaySummary.minutes}m` : ""}
+      </span>
+      <button class="btn btn-sm btn-solid" style="--accent:var(--c-reading)" data-action="open-add-book">
+        ${icon("plus", 15)} Adicionar Livro
+      </button>
+    </div>
+
+    ${filtered.length > 0 ? filtered.map((book) => {
+      const proj = getBookProjection(book, state.readingLogs);
+      return `
+        <section class="card card-reading">
+          <div class="book-row">
+            ${book.cover_url
+              ? `<img class="book-cover" src="${esc(book.cover_url)}" alt="Capa de ${esc(book.title)}" loading="lazy" />`
+              : `<div class="book-cover">${icon("book", 22)}</div>`
+            }
+            <div class="book-meta">
+              <div class="book-title">${esc(book.title)}</div>
+              <div class="book-author">${esc(book.author || "Autor desconhecido")}</div>
+              <div class="book-stats tabular">
+                Pág. ${Number(book.current_page || 0)} de ${Number(book.total_pages || 0)} (${proj.percent}%)${proj.daysLeft ? ` · ~${proj.daysLeft} dias (${proj.avgPagesPerDay} pág./dia)` : ""}
+              </div>
+              <div class="progress-track" style="height:7px;margin-top:4px;">
+                <div class="progress-fill" style="width:${proj.percent}%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            ${shelf === "reading" ? `
+              <button class="btn btn-sm btn-accent" data-action="update-page" data-id="${esc(book.id)}">${icon("book", 14)} Atualizar Pág.</button>
+              <button class="btn btn-sm" data-action="timer" data-id="${esc(book.id)}">${icon("timer", 14)} Sessão</button>
+            ` : shelf === "want" ? `
+              <button class="btn btn-sm btn-accent" data-action="start-book" data-id="${esc(book.id)}">${icon("play", 14)} Começar a Ler</button>
+            ` : `
+              <span class="synergy-badge" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);">Concluído ${esc(book.finished_date || "")}</span>
+            `}
+            <button class="btn btn-sm" style="flex:0 0 auto;min-width:44px;" data-action="notes" data-id="${esc(book.id)}" aria-label="Notas">${icon("note", 15)}</button>
+            <button class="btn btn-sm" style="flex:0 0 auto;min-width:44px;" data-action="delete-book" data-id="${esc(book.id)}" aria-label="Apagar livro">${icon("trash", 15)}</button>
+          </div>
+        </section>
+      `;
+    }).join("") : `
+      <div class="empty-state">
+        Sem livros nesta estante.<br />
+        Usa o botão <strong>+ Adicionar Livro</strong> para pesquisar por título ou ISBN.
+      </div>
+    `}
+  `;
+
+  container.onclick = (e) => {
+    const tab = e.target.closest("[data-shelf]");
+    if (tab) {
+      uiState.readingSubTab = tab.dataset.shelf;
+      actions.rerender();
+      return;
+    }
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const act = btn.dataset.action;
+    if (act === "open-add-book") actions.openAddBookSheet();
+    else if (act === "update-page") actions.openUpdatePageSheet(btn.dataset.id);
+    else if (act === "timer") actions.openReadingTimerSheet(btn.dataset.id);
+    else if (act === "notes") actions.openBookNotesSheet(btn.dataset.id);
+    else if (act === "start-book") {
+      const b = state.books.find((x) => x.id === btn.dataset.id);
+      if (b) {
+        b.status = "reading";
+        b.started_date = b.started_date || todayIso();
+        b.updated_at = Date.now();
+        uiState.readingSubTab = "reading";
+        actions.commitState("Livro movido para A Ler");
+      }
+    } else if (act === "delete-book") {
+      actions.deleteItem("books", btn.dataset.id, "Livro removido");
+    }
+  };
+}
+
+/** Folha Adicionar Livro com Cascata Google Books + Open Library + Edição Manual */
+export function showAddBookSheet(ctx) {
+  const { state, openSheet, closeSheet, commitState } = ctx;
+  let searchResults = [];
+
+  openSheet((panel) => {
+    panel.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title">Adicionar Livro</h2>
+        <button class="icon-btn" style="width:38px;height:38px;" data-act="close">${icon("close", 18)}</button>
+      </div>
+
+      <div class="field">
+        <label for="book-search">Pesquisar por título, autor ou ISBN (Google Books / Open Library)</label>
+        <div style="display:flex;gap:8px;">
+          <input id="book-search" type="search" placeholder="Ex.: Hábitos Atómicos ou 978989..." />
+          <button class="btn btn-accent" style="flex:0 0 auto;--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);--accent-border:var(--c-reading-border);" data-act="search">${icon("search", 16)}</button>
+        </div>
+      </div>
+
+      <div id="book-search-results" class="list-stack"></div>
+
+      <div class="field">
+        <label for="bk-title">Título</label>
+        <input id="bk-title" type="text" placeholder="Nome do livro" />
+      </div>
+      <div class="field-grid-2">
+        <div class="field">
+          <label for="bk-author">Autor</label>
+          <input id="bk-author" type="text" placeholder="Autor" />
+        </div>
+        <div class="field">
+          <label for="bk-pages">Total de páginas</label>
+          <input id="bk-pages" type="number" inputmode="numeric" min="1" placeholder="Ex.: 320" />
+        </div>
+      </div>
+      <div class="field-grid-2">
+        <div class="field">
+          <label for="bk-status">Estante</label>
+          <select id="bk-status">
+            <option value="reading">A Ler</option>
+            <option value="want">Quero Ler</option>
+            <option value="finished">Concluído</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="bk-isbn">ISBN (opcional)</label>
+          <input id="bk-isbn" type="text" placeholder="978..." />
+        </div>
+      </div>
+      <input id="bk-cover" type="hidden" value="" />
+
+      <button class="btn btn-solid" style="--accent:var(--c-reading)" data-act="save-book">
+        ${icon("check", 16)} Guardar na Estante
+      </button>
+    `;
+
+    async function doSearch() {
+      const q = panel.querySelector("#book-search").value.trim();
+      const resBox = panel.querySelector("#book-search-results");
+      if (!q) return;
+      resBox.innerHTML = `<div class="status-box">A pesquisar catálogo gratuito...</div>`;
+      const { results } = await searchBooksOnline(q);
+      searchResults = results;
+      if (results.length === 0) {
+        resBox.innerHTML = `<div class="status-box">Nenhum resultado online. Preenche manualmente abaixo em 1 toque.</div>`;
+        return;
+      }
+      resBox.innerHTML = results.map((r, idx) => `
+        <button class="log-item" style="text-align:left;width:100%;" data-pick="${idx}">
+          <div style="display:flex;gap:10px;align-items:center;min-width:0;">
+            ${r.cover_url ? `<img src="${esc(r.cover_url)}" alt="" style="width:36px;height:52px;object-fit:cover;border-radius:6px;flex-shrink:0;" />` : `<div style="width:36px;height:52px;border-radius:6px;background:var(--bg-card);display:flex;align-items:center;justify-content:center;color:var(--c-reading);flex-shrink:0;">${icon("book", 16)}</div>`}
+            <div class="sub-banner-info">
+              <div class="sub-banner-title">${esc(r.title)}</div>
+              <div class="sub-banner-meta">${esc(r.author || "Autor")} ${r.total_pages ? `· ${r.total_pages} pág.` : ""}</div>
+            </div>
+          </div>
+          <span class="synergy-badge" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);">Usar</span>
+        </button>
+      `).join("");
+    }
+
+    panel.querySelector("#book-search").onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        doSearch();
+      }
+    };
+
+    panel.onclick = (e) => {
+      const pick = e.target.closest("[data-pick]");
+      if (pick) {
+        const chosen = searchResults[Number(pick.dataset.pick)];
+        if (chosen) {
+          panel.querySelector("#bk-title").value = chosen.title || "";
+          panel.querySelector("#bk-author").value = chosen.author || "";
+          if (chosen.total_pages) panel.querySelector("#bk-pages").value = String(chosen.total_pages);
+          panel.querySelector("#bk-isbn").value = chosen.isbn || "";
+          panel.querySelector("#bk-cover").value = sanitizeCoverUrl(chosen.cover_url || "");
+          panel.querySelector("#book-search-results").innerHTML = `<div class="status-box ok">Campos preenchidos — podes ajustar o total de páginas se necessário.</div>`;
+        }
+        return;
+      }
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      if (btn.dataset.act === "close") return closeSheet();
+      if (btn.dataset.act === "search") return doSearch();
+      if (btn.dataset.act === "save-book") {
+        const title = panel.querySelector("#bk-title").value.trim();
+        if (!title) return;
+        const status = panel.querySelector("#bk-status").value;
+        const totalPages = Math.max(1, Number(panel.querySelector("#bk-pages").value) || 200);
+        state.books.push({
+          id: newId("bk"),
+          title,
+          author: panel.querySelector("#bk-author").value.trim(),
+          isbn: panel.querySelector("#bk-isbn").value.trim(),
+          cover_url: sanitizeCoverUrl(panel.querySelector("#bk-cover").value),
+          total_pages: totalPages,
+          current_page: status === "finished" ? totalPages : 0,
+          status,
+          started_date: status === "reading" ? todayIso() : null,
+          finished_date: status === "finished" ? todayIso() : null,
+          notes: [],
+          updated_at: Date.now()
+        });
+        closeSheet();
+        commitState("Livro adicionado à estante");
+      }
+    };
+  });
+}
+
+/** Folha Atualizar Página Atual (2 toques) */
+export function showUpdatePageSheet(bookId, ctx) {
+  const { state, openSheet, closeSheet, commitState } = ctx;
+  const book = (state.books || []).find((b) => b.id === bookId);
+  if (!book) return;
+
+  openSheet((panel) => {
+    panel.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title">Atualizar Leitura</h2>
+        <button class="icon-btn" style="width:38px;height:38px;" data-act="close">${icon("close", 18)}</button>
+      </div>
+      <div class="sub-banner-meta">${esc(book.title)} · Página atual: <strong class="tabular">${Number(book.current_page || 0)} / ${Number(book.total_pages || 0)}</strong></div>
+      <div class="field">
+        <label for="new-page">Estou na página:</label>
+        <input id="new-page" type="number" inputmode="numeric" min="0" max="${Number(book.total_pages || 9999)}" value="${Number(book.current_page || 0)}" />
+      </div>
+      <div id="delta-preview" class="status-box tabular">+0 páginas lidas nesta sessão</div>
+      <button class="btn btn-solid" style="--accent:var(--c-reading)" data-act="save">${icon("check", 16)} Guardar Progresso</button>
+    `;
+
+    const inp = panel.querySelector("#new-page");
+    const preview = panel.querySelector("#delta-preview");
+    setTimeout(() => { inp.focus(); inp.select(); }, 60);
+
+    inp.oninput = () => {
+      const val = Number(inp.value) || 0;
+      const diff = Math.max(0, val - (Number(book.current_page) || 0));
+      preview.textContent = `+${diff} páginas lidas nesta atualização`;
+    };
+
+    panel.onclick = (e) => {
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      if (btn.dataset.act === "close") return closeSheet();
+      if (btn.dataset.act === "save") {
+        const startPage = Number(book.current_page) || 0;
+        const total = Number(book.total_pages) || 0;
+        const endPage = Math.max(0, total > 0 ? Math.min(total, Number(inp.value) || 0) : (Number(inp.value) || 0));
+        const delta = Math.max(0, endPage - startPage);
+
+        book.current_page = endPage;
+        if (total > 0 && endPage >= total) {
+          book.status = "finished";
+          book.finished_date = todayIso();
+        }
+        book.updated_at = Date.now();
+
+        if (delta > 0) {
+          state.readingLogs.push({
+            id: newId("rl"),
+            date: todayIso(),
+            time: nowTimeHM(),
+            book_id: book.id,
+            pages_read: delta,
+            start_page: startPage,
+            end_page: endPage,
+            duration_sec: 0,
+            mode: "pages",
+            updated_at: Date.now()
+          });
+        }
+        closeSheet();
+        commitState(delta > 0 ? `+${delta} páginas registadas!` : "Página atualizada");
+      }
+    };
+  });
+}
+
+/** Folha Cronómetro de Sessão de Leitura */
+export function showReadingTimerSheet(bookId, ctx) {
+  const { state, openSheet, closeSheet, commitState } = ctx;
+  const book = (state.books || []).find((b) => b.id === bookId);
+  if (!book) return;
+
+  let elapsedSec = 0;
+  let running = true;
+  let timerId = null;
+
+  function stop() {
+    if (timerId) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+    running = false;
+  }
+
+  openSheet((panel) => {
+    panel.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title">Sessão de Leitura</h2>
+        <button class="icon-btn" style="width:38px;height:38px;" data-act="close">${icon("close", 18)}</button>
+      </div>
+      <div class="card card-reading" style="text-align:center;align-items:center;">
+        <div class="exercise-name">${esc(book.title)}</div>
+        <div class="timer-digits tabular" id="read-timer-val" style="font-size:44px;--accent:var(--c-reading);">00:00</div>
+        <button class="btn btn-sm" id="read-toggle-btn" data-act="toggle">Pausar</button>
+      </div>
+      <div class="field">
+        <label for="timer-end-page">Página onde terminaste (opcional)</label>
+        <input id="timer-end-page" type="number" inputmode="numeric" value="${Number(book.current_page || 0)}" />
+      </div>
+      <button class="btn btn-solid" style="--accent:var(--c-reading)" data-act="finish">${icon("check", 16)} Terminar e Guardar</button>
+    `;
+
+    timerId = setInterval(() => {
+      if (!running) return;
+      elapsedSec += 1;
+      const el = panel.querySelector("#read-timer-val");
+      if (el) el.textContent = formatClockMMSS(elapsedSec);
+    }, 1000);
+
+    panel.onclick = (e) => {
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      if (btn.dataset.act === "close") {
+        stop();
+        closeSheet();
+      } else if (btn.dataset.act === "toggle") {
+        running = !running;
+        panel.querySelector("#read-toggle-btn").textContent = running ? "Pausar" : "Retomar";
+      } else if (btn.dataset.act === "finish") {
+        stop();
+        const startPage = Number(book.current_page) || 0;
+        const endPage = Math.max(startPage, Number(panel.querySelector("#timer-end-page").value) || startPage);
+        const delta = Math.max(0, endPage - startPage);
+        const total = Number(book.total_pages) || 0;
+        book.current_page = total > 0 ? Math.min(total, endPage) : endPage;
+        if (total > 0 && book.current_page >= total) {
+          book.status = "finished";
+          book.finished_date = todayIso();
+        }
+        book.updated_at = Date.now();
+        state.readingLogs.push({
+          id: newId("rl"),
+          date: todayIso(),
+          time: nowTimeHM(),
+          book_id: book.id,
+          pages_read: delta,
+          start_page: startPage,
+          end_page: book.current_page,
+          duration_sec: Math.max(60, elapsedSec),
+          mode: "timer",
+          updated_at: Date.now()
+        });
+        closeSheet();
+        commitState("Sessão de leitura guardada!");
+      }
+    };
+  }, () => stop());
+}
+
+/** Folha Notas e Citações do Livro */
+export function showBookNotesSheet(bookId, ctx) {
+  const { state, openSheet, closeSheet, commitState } = ctx;
+  const book = (state.books || []).find((b) => b.id === bookId);
+  if (!book) return;
+
+  function renderPanel(panel) {
+    const notes = Array.isArray(book.notes) ? book.notes.slice().reverse() : [];
+    panel.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title">Notas — ${esc(book.title)}</h2>
+        <button class="icon-btn" style="width:38px;height:38px;" data-act="close">${icon("close", 18)}</button>
+      </div>
+      <div class="field-grid-2">
+        <div class="field">
+          <label for="note-page">Página</label>
+          <input id="note-page" type="number" inputmode="numeric" value="${Number(book.current_page || 0)}" />
+        </div>
+        <div class="field" style="justify-content:flex-end;">
+          <button class="btn btn-solid" style="--accent:var(--c-reading)" data-act="add-note">${icon("plus", 15)} Guardar Nota</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="note-text">Ideia ou citação</label>
+        <textarea id="note-text" rows="3" placeholder="Escreve uma frase ou apontamento rápido..."></textarea>
+      </div>
+      <div class="list-stack">
+        ${notes.length > 0 ? notes.map((n) => `
+          <div class="log-item" style="align-items:flex-start;">
+            <div class="sub-banner-info">
+              <div class="sub-banner-meta tabular" style="color:var(--c-reading);font-weight:700;">Pág. ${Number(n.page || 0)}</div>
+              <div style="font-size:14px;color:var(--text-primary);margin-top:2px;">${esc(n.text)}</div>
+            </div>
+          </div>
+        `).join("") : `<div class="empty-state">Ainda sem notas guardadas neste livro.</div>`}
+      </div>
+    `;
+
+    panel.onclick = (e) => {
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      if (btn.dataset.act === "close") return closeSheet();
+      if (btn.dataset.act === "add-note") {
+        const text = panel.querySelector("#note-text").value.trim();
+        if (!text) return;
+        if (!Array.isArray(book.notes)) book.notes = [];
+        book.notes.push({
+          id: newId("nt"),
+          page: Math.max(0, Number(panel.querySelector("#note-page").value) || 0),
+          text,
+          created_at: new Date().toISOString()
+        });
+        book.updated_at = Date.now();
+        commitState("Nota guardada");
+        renderPanel(panel);
+      }
+    };
+  }
+
+  openSheet((panel) => renderPanel(panel));
+}

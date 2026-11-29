@@ -1,0 +1,64 @@
+/* Design System: Apple Fitness Layered OLED — 1 Cor Exclusiva por Rotina */
+:root {
+  /* Superfícies OLED em Camadas */
+  --bg-oled: #090A0F;
+  --bg-card: #14161F;
+  --bg-elevated: #1D202D;
+  --bg-input: #10121A;
+  --border-subtle: #25293A;
+  --border-strong: #32374D;
+
+  /* Tipografia */
+  --text-primary: #F4F4F6;
+  --text-secondary: #C5C9D8;
+  --text-muted: #8E93A6;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  /* 1. Hidratação (Água) — Azul Ciano Elétrico */
+  --c-water: #38BDF8;
+  --c-water-grad: linear-gradient(90deg, #0EA5E9, #38BDF8);
+  --c-water-tint: rgba(56, 189, 248, 0.12);
+  --c-water-border: rgba(56, 189, 248, 0.28);
+
+  /* 2. Treino Casa / Calistenia — Verde Activity */
+  --c-workout: #32D74B;
+  --c-workout-grad: linear-gradient(90deg, #22C55E, #4ADE80);
+  --c-workout-tint: rgba(50, 215, 75, 0.12);
+  --c-workout-border: rgba(50, 215, 75, 0.28);
+
+  /* 3. Corrida (Strava) — Laranja Coral */
+  --c-run: #FF6B2C;
+  --c-run-grad: linear-gradient(90deg, #EA580C, #FF6B2C);
+  --c-run-tint: rgba(255, 107, 44, 0.12);
+  --c-run-border: rgba(255, 107, 44, 0.28);
+
+  /* 4. Mobilidade Pós-Corrida (5m) — Violeta Zen */
+  --c-mobility: #A78BFA;
+  --c-mobility-grad: linear-gradient(90deg, #8B5CF6, #A78BFA);
+  --c-mobility-tint: rgba(167, 139, 250, 0.12);
+  --c-mobility-border: rgba(167, 139, 250, 0.28);
+
+  /* 5. Leitura — Âmbar Quente */
+  --c-reading: #FBBF24;
+  --c-reading-grad: linear-gradient(90deg, #F59E0B, #FCD34D);
+  --c-reading-tint: rgba(251, 191, 36, 0.12);
+  --c-reading-border: rgba(251, 191, 36, 0.28);
+
+  /* 6. Modo Dia Difícil — Rosa Empático */
+  --c-hardday: #F472B6;
+  --c-hardday-grad: linear-gradient(90deg, #EC4899, #F472B6);
+  --c-hardday-tint: rgba(244, 114, 182, 0.12);
+  --c-hardday-border: rgba(244, 114, 182, 0.32);
+
+  /* Estados neutros */
+  --c-danger: #FF453A;
+  --c-danger-tint: rgba(255, 69, 58, 0.14);
+
+  /* Raios, Espaçamento & Layout */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --tab-bar-height: 66px;
+  --max-width: 540px;
+}

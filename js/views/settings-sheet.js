@@ -1,0 +1,219 @@
+/**
+ * settings-sheet.js — Folha de Definições, Cloud GitHub Privado (PAT local), 3 Recipientes Editáveis e Exportação JSON.
+ */
+
+import { icon } from "../icons-svg.js";
+import { loadCloudConfig, saveCloudConfig } from "../core/db.js";
+import { GitHubStore } from "../core/github-sync.js";
+import { exportStateAsJson, parseImportedBackup } from "../services/export-service.js";
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function showSettingsSheet(ctx) {
+  const { state, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState } = ctx;
+  const cfg = loadCloudConfig();
+  const s = state.settings;
+  const defaults = [
+    { id: "c1", label: "Copo", ml: 250 },
+    { id: "c2", label: "Caneca", ml: 350 },
+    { id: "c3", label: "Garrafa", ml: 500 }
+  ];
+  const containers = [0, 1, 2].map((i) => s.water_containers?.[i] || defaults[i]);
+
+  openSheet((panel) => {
+    panel.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title">Definições & Cloud GitHub</h2>
+        <button class="icon-btn" style="width:38px;height:38px;" data-act="close" aria-label="Fechar">${icon("close", 18)}</button>
+      </div>
+
+      <!-- CLOUD PRIVADA GITHUB -->
+      <section class="card card-water" style="padding:14px;">
+        <div class="card-label">${icon("cloud", 15)} Sincronização GitHub Privado (24/7)</div>
+        <div class="sub-banner-meta">
+          O token fica guardado <strong>apenas neste dispositivo</strong>. Podes usar o teu repositório privado atual (grava em <code>data/rotina.json</code> sem tocar nas Finanças).
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="gh-owner">Utilizador GitHub</label>
+            <input id="gh-owner" type="text" value="${esc(cfg.github_owner)}" placeholder="diogoribeir07" />
+          </div>
+          <div class="field">
+            <label for="gh-repo">Repositório Privado</label>
+            <input id="gh-repo" type="text" value="${esc(cfg.github_repo)}" placeholder="financas-data" />
+          </div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="gh-path">Ficheiro na Cloud</label>
+            <input id="gh-path" type="text" value="${esc(cfg.github_path)}" />
+          </div>
+          <div class="field">
+            <label for="gh-device">Dispositivo</label>
+            <input id="gh-device" type="text" value="${esc(cfg.device_name)}" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="gh-token">Token GitHub (Fine-Grained PAT · Contents: Read & Write)</label>
+          <input id="gh-token" type="password" value="${esc(cfg.github_token)}" placeholder="github_pat_..." autocomplete="off" />
+        </div>
+        <div id="gh-test-msg" class="status-box" style="display:none;"></div>
+        <div class="btn-row">
+          <button class="btn btn-sm" data-act="test-gh">Testar Ligação</button>
+          <button class="btn btn-sm btn-solid" style="--accent:var(--c-water)" data-act="save-gh">Guardar & Sincronizar</button>
+        </div>
+      </section>
+
+      <!-- METAS E 3 RECIPIENTES PERSONALIZÁVEIS -->
+      <section class="card card-workout" style="padding:14px;">
+        <div class="card-label">${icon("settings", 15)} Metas & 3 Botões Rápidos de Água</div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="set-name">O teu nome</label>
+            <input id="set-name" type="text" value="${esc(s.user_name)}" />
+          </div>
+          <div class="field">
+            <label for="set-water">Água Base (mL)</label>
+            <input id="set-water" type="number" inputmode="numeric" value="${Number(s.base_water_ml)}" />
+          </div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="set-bonus-run">Bónus Corrida (mL)</label>
+            <input id="set-bonus-run" type="number" inputmode="numeric" value="${Number(s.run_water_bonus_ml)}" />
+          </div>
+          <div class="field">
+            <label for="set-bonus-wk">Bónus Treino (mL)</label>
+            <input id="set-bonus-wk" type="number" inputmode="numeric" value="${Number(s.workout_water_bonus_ml)}" />
+          </div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="set-move-wk">Sessões/Semana</label>
+            <input id="set-move-wk" type="number" inputmode="numeric" min="1" max="7" value="${Number(s.weekly_move_target)}" />
+          </div>
+          <div class="field">
+            <label for="set-read-pg">Leitura (pág./dia)</label>
+            <input id="set-read-pg" type="number" inputmode="numeric" min="1" value="${Number(s.daily_reading_pages_target)}" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>3 Recipientes Habituais (o 4.º botão é sempre "+ Outro mL")</label>
+          <div class="list-stack" style="gap:8px;">
+            ${containers.map((c, idx) => `
+              <div class="container-edit-row">
+                <input type="text" data-c-label="${idx}" value="${esc(c.label)}" placeholder="Nome (ex.: Copo)" aria-label="Nome do recipiente ${idx + 1}" />
+                <input type="number" inputmode="numeric" data-c-ml="${idx}" value="${Number(c.ml)}" min="25" max="3000" placeholder="mL" aria-label="Volume mL do recipiente ${idx + 1}" />
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <button class="btn btn-solid" style="--accent:var(--c-workout)" data-act="save-prefs">${icon("check", 16)} Guardar Preferências</button>
+      </section>
+
+      <!-- BACKUP LOCAL -->
+      <section class="card" style="padding:14px;">
+        <div class="card-label" style="color:var(--text-secondary);">${icon("download", 15)} Soberania de Dados (Backup Local)</div>
+        <div class="btn-row">
+          <button class="btn btn-sm" data-act="export-json">${icon("download", 15)} Exportar JSON</button>
+          <label class="btn btn-sm" style="cursor:pointer;">
+            Importar JSON
+            <input id="import-json-file" type="file" accept=".json,application/json" style="display:none;" />
+          </label>
+        </div>
+      </section>
+    `;
+
+    function readFormCfg() {
+      return {
+        github_owner: panel.querySelector("#gh-owner").value.trim(),
+        github_repo: panel.querySelector("#gh-repo").value.trim(),
+        github_branch: "main",
+        github_path: panel.querySelector("#gh-path").value.trim() || "data/rotina.json",
+        github_token: panel.querySelector("#gh-token").value.trim(),
+        device_name: panel.querySelector("#gh-device").value.trim() || "iPhone"
+      };
+    }
+
+    const importFile = panel.querySelector("#import-json-file");
+    importFile.onchange = async () => {
+      const f = importFile.files && importFile.files[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const next = parseImportedBackup(text);
+        await replaceFullState(next);
+        closeSheet();
+        showToast("Backup restaurado com sucesso");
+      } catch (err) {
+        showToast(`Erro ao importar: ${err.message}`);
+      }
+    };
+
+    panel.onclick = async (e) => {
+      const btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      const act = btn.dataset.act;
+      const msgBox = panel.querySelector("#gh-test-msg");
+
+      if (act === "close") return closeSheet();
+      if (act === "export-json") {
+        exportStateAsJson(state);
+        showToast("Backup JSON transferido");
+      } else if (act === "test-gh") {
+        const formCfg = readFormCfg();
+        const store = new GitHubStore(formCfg);
+        msgBox.style.display = "block";
+        msgBox.className = "status-box";
+        if (!store.isConfigured()) {
+          msgBox.className = "status-box err";
+          msgBox.textContent = "Preenche utilizador, repositório e token primeiro.";
+          return;
+        }
+        msgBox.textContent = "A testar ligação...";
+        try {
+          const info = await store.testConnection();
+          msgBox.className = info.canWrite ? "status-box ok" : "status-box err";
+          msgBox.textContent = `Ligação OK: ${info.fullName} (${info.isPrivate ? "privado" : "público"}, ${info.canWrite ? "com escrita" : "sem permissão de escrita"})`;
+        } catch (err) {
+          msgBox.className = "status-box err";
+          msgBox.textContent = err.message;
+        }
+      } else if (act === "save-gh") {
+        saveCloudConfig(readFormCfg());
+        msgBox.style.display = "block";
+        msgBox.className = "status-box";
+        msgBox.textContent = "Configuração guardada. A sincronizar...";
+        const ok = await triggerSync(true);
+        msgBox.className = ok ? "status-box ok" : "status-box err";
+        msgBox.textContent = ok ? "Sincronizado com o GitHub com sucesso!" : "Guardado localmente — verifica as credenciais acima.";
+      } else if (act === "save-prefs") {
+        const nextContainers = [0, 1, 2].map((idx) => {
+          const ml = Math.max(25, Number(panel.querySelector(`input[data-c-ml="${idx}"]`).value) || defaults[idx].ml);
+          const label = panel.querySelector(`input[data-c-label="${idx}"]`).value.trim() || `${ml} mL`;
+          return { id: `c${idx + 1}`, label, ml };
+        });
+        state.settings = Object.assign({}, state.settings, {
+          user_name: panel.querySelector("#set-name").value.trim() || "Diogo",
+          base_water_ml: Math.max(500, Number(panel.querySelector("#set-water").value) || 2000),
+          run_water_bonus_ml: Math.max(0, Number(panel.querySelector("#set-bonus-run").value) || 500),
+          workout_water_bonus_ml: Math.max(0, Number(panel.querySelector("#set-bonus-wk").value) || 350),
+          weekly_move_target: Math.max(1, Math.min(7, Number(panel.querySelector("#set-move-wk").value) || 4)),
+          daily_reading_pages_target: Math.max(1, Number(panel.querySelector("#set-read-pg").value) || 15),
+          water_containers: nextContainers
+        });
+        closeSheet();
+        commitState("Preferências guardadas");
+      }
+    };
+  });
+}
