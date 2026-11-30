@@ -34,7 +34,8 @@ export const DEFAULT_SETTINGS = {
   daily_reading_pages_target: 15,
   hard_day_reading_pages: 5,
   hard_day_mobility_min: 5,
-  default_rest_sec: 75
+  default_rest_sec: 75,
+  stats_start_date: null
 };
 
 /** Planos prontos 100% Casa & Calistenia (Iniciante -> Progressão, sem ginásio) */
@@ -267,6 +268,9 @@ export function normalizeState(raw) {
       new Set(settings.favorite_exercise_ids.map((id) => String(id || "").trim()).filter(Boolean))
     );
   }
+  settings.stats_start_date = /^\d{4}-\d{2}-\d{2}$/.test(String(settings.stats_start_date || ""))
+    ? String(settings.stats_start_date)
+    : null;
   base.settings = settings;
   base.settings_updated_at = Number(raw.settings_updated_at) || 0;
 

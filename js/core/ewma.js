@@ -18,6 +18,11 @@ import {
 
 const DEFAULT_ALPHA = 0.08;
 
+export function getStatsStartDate(state) {
+  const raw = String(state?.settings?.stats_start_date || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+}
+
 /** Avalia um único dia devolvendo frações [0..1] por pilar + pontuação combinada */
 export function evaluateDay(dateIso, state) {
   const s = Object.assign({}, DEFAULT_SETTINGS, state.settings || {});
@@ -69,9 +74,12 @@ export function evaluateDay(dateIso, state) {
  * Dias sem qualquer registo antes do primeiro dia de utilização são ignorados.
  */
 export function computeConsistencyScore(state, endDateIso, lookbackDays = 45, alpha = DEFAULT_ALPHA) {
+  const statsStart = getStatsStartDate(state);
   const days = [];
   for (let i = lookbackDays - 1; i >= 0; i--) {
-    days.push(evaluateDay(shiftIsoDate(endDateIso, -i), state));
+    const dIso = shiftIsoDate(endDateIso, -i);
+    if (statsStart && dIso < statsStart) continue;
+    days.push(evaluateDay(dIso, state));
   }
 
   const firstActiveIdx = days.findIndex((d) => d.hasAnyActivity);
@@ -126,9 +134,14 @@ export function computeConsistencyScore(state, endDateIso, lookbackDays = 45, al
 
 /** Constrói grelha de Heatmap (30 dias por defeito) pintada com a cor própria de cada rotina */
 export function buildRoutineHeatmap(state, routineKey, numDays = 30, endDateIso) {
+  const statsStart = getStatsStartDate(state);
   const cells = [];
   for (let i = numDays - 1; i >= 0; i--) {
     const date = shiftIsoDate(endDateIso, -i);
+    if (statsStart && date < statsStart) {
+      cells.push({ date, level: 0, hardDay: false, isToday: i === 0 });
+      continue;
+    }
     const ev = evaluateDay(date, state);
     let level = 0;
 
@@ -160,7 +173,9 @@ export function buildRoutineHeatmap(state, routineKey, numDays = 30, endDateIso)
 
 /** Resumo métrico exato dos últimos N dias (30 dias por defeito) */
 export function compute30DaySummary(state, endDateIso, numDays = 30) {
-  const startIso = shiftIsoDate(endDateIso, -(numDays - 1));
+  const rawStartIso = shiftIsoDate(endDateIso, -(numDays - 1));
+  const statsStart = getStatsStartDate(state);
+  const startIso = statsStart && statsStart > rawStartIso ? statsStart : rawStartIso;
   const inWindow = (d) => typeof d === "string" && d >= startIso && d <= endDateIso;
 
   const workouts30d = (state?.workouts || []).filter((w) => w && inWindow(w.date)).length;

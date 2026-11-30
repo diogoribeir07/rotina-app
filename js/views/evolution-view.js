@@ -3,12 +3,13 @@
  */
 
 import { icon } from "../icons-svg.js";
-import { buildRoutineHeatmap, compute30DaySummary, computeConsistencyScore } from "../core/ewma.js";
+import { buildRoutineHeatmap, compute30DaySummary, computeConsistencyScore, getStatsStartDate } from "../core/ewma.js";
 
 export function renderEvolutionView(container, ctx) {
   const { state, today } = ctx;
   const ewma = computeConsistencyScore(state, today);
   const summary30 = compute30DaySummary(state, today, 30);
+  const statsStart = getStatsStartDate(state);
   const finishedBooksTotal = (state.books || []).filter((b) => b.status === "finished").length;
 
   const heatmaps = [
@@ -31,7 +32,7 @@ export function renderEvolutionView(container, ctx) {
       </div>
 
       <div class="sub-banner-meta">
-        Média móvel suavizada (EWMA): falhar um dia reduz apenas alguns pontos sem nunca apagar o teu esforço.
+        Média móvel suavizada (EWMA): falhar um dia reduz apenas alguns pontos sem nunca apagar o teu esforço.${statsStart ? ` · A contar desde <strong>${statsStart}</strong>.` : ""}
       </div>
 
       <div class="field-grid-3">

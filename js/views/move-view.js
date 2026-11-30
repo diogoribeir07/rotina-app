@@ -1027,6 +1027,7 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
   let stepIdx = 0;
   let remaining = exercises[0].duration_sec;
   let running = !!metaLinks.autoStart;
+  let waitingToStart = false;
   let intervalId = null;
 
   function stopTimer() {
@@ -1040,6 +1041,7 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
   function startTick(panel) {
     stopTimer();
     running = true;
+    waitingToStart = false;
     intervalId = setInterval(() => {
       remaining -= 1;
       const tEl = panel.querySelector("#mob-timer");
@@ -1047,10 +1049,12 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
       if (remaining <= 0) {
         playSoftBeep();
         if (stepIdx < exercises.length - 1) {
+          // Termina um exercício -> avança e fica PAUSADO para dar tempo de mudar de posição
+          stopTimer();
           stepIdx += 1;
           remaining = exercises[stepIdx].duration_sec;
+          waitingToStart = true;
           renderPanel(panel);
-          startTick(panel);
         } else {
           finishSession();
         }
@@ -1116,6 +1120,9 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
     } else {
       const ex = exercises[stepIdx];
       const isLast = stepIdx >= exercises.length - 1;
+      const btnLabel = running
+        ? "Pausar"
+        : (waitingToStart || remaining >= ex.duration_sec ? "Iniciar" : "Retomar");
       panel.innerHTML = `
         <div class="sheet-handle"></div>
         <div class="sheet-head">
@@ -1134,9 +1141,10 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
           </div>
           <div class="sub-banner-meta">${esc(ex.cue)}</div>
           <div class="timer-digits tabular" id="mob-timer" style="font-size:44px;margin:8px 0;--accent:var(--c-mobility);">${formatClockMMSS(remaining)}</div>
+          ${waitingToStart ? `<div class="sub-banner-meta" style="color:var(--c-mobility);font-weight:600;">Põe-te em posição e carrega em Iniciar</div>` : ""}
           <div class="btn-row" style="width:100%;">
-            <button class="btn btn-solid" style="--accent:var(--c-mobility)" data-act="toggle-run">
-              ${running ? "Pausar" : "Retomar"}
+            <button id="mob-toggle-btn" class="btn btn-solid" style="--accent:var(--c-mobility)" data-act="toggle-run">
+              ${btnLabel}
             </button>
             <button class="btn" data-act="next-step">${isLast ? "Concluir" : "Seguinte"}</button>
           </div>
@@ -1157,23 +1165,24 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
         mode = "active";
         stepIdx = 0;
         remaining = exercises[0].duration_sec;
-        renderPanel(panel);
         startTick(panel);
+        renderPanel(panel);
       } else if (act === "toggle-run") {
         if (running) {
           stopTimer();
+          waitingToStart = false;
           renderPanel(panel);
         } else {
-          renderPanel(panel);
           startTick(panel);
+          renderPanel(panel);
         }
       } else if (act === "next-step") {
         stopTimer();
         if (stepIdx < exercises.length - 1) {
           stepIdx += 1;
           remaining = exercises[stepIdx].duration_sec;
+          waitingToStart = true;
           renderPanel(panel);
-          startTick(panel);
         } else {
           finishSession();
         }

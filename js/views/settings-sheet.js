@@ -143,6 +143,14 @@ export function showSettingsSheet(ctx) {
 
         <div class="list-stack" style="margin-top:12px;">
           <div class="field">
+            <label>Início da contagem das estatísticas (${s.stats_start_date ? `desde ${esc(s.stats_start_date)}` : "automático · 1.º registo"})</label>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-solid" style="--accent:var(--c-water)" data-act="stats-start-today">Começar Estatísticas Hoje</button>
+              ${s.stats_start_date ? `<button class="btn btn-sm" style="flex:0 0 auto;" data-act="stats-start-clear">Repor</button>` : ""}
+            </div>
+          </div>
+
+          <div class="field">
             <label for="fix-today-pages">Corrigir páginas lidas hoje (atual: ${todayPages} pág.)</label>
             <div style="display:flex;gap:8px;">
               <input id="fix-today-pages" type="number" inputmode="numeric" min="0" value="${todayPages}" />
@@ -195,6 +203,18 @@ export function showSettingsSheet(ctx) {
       const msgBox = panel.querySelector("#gh-test-msg");
 
       if (act === "close") return closeSheet();
+      if (act === "stats-start-today") {
+        state.settings = Object.assign({}, state.settings, { stats_start_date: today });
+        closeSheet();
+        commitState(`Estatísticas a contar desde hoje (${today})`);
+        return;
+      }
+      if (act === "stats-start-clear") {
+        state.settings = Object.assign({}, state.settings, { stats_start_date: null });
+        closeSheet();
+        commitState("Filtro de data das estatísticas removido");
+        return;
+      }
       if (act === "fix-today-pages") {
         const val = Math.max(0, Math.round(Number(panel.querySelector("#fix-today-pages").value) || 0));
         closeSheet();
