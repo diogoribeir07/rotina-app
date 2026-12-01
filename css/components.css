@@ -577,11 +577,11 @@
   color: var(--accent, var(--c-workout));
 }
 
-/* Heatmap Grid 30 Dias (3 linhas simétricas × 10 colunas otimizadas para iPhone 390px) */
+/* Heatmap Grid 28 Dias (4 linhas simétricas × 7 colunas = 4 semanas exatas) */
 .heatmap-grid {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
 }
 
 .heat-cell {

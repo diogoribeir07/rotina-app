@@ -77,9 +77,9 @@ export function renderEvolutionView(container, ctx) {
       </div>
     </section>
 
-    <!-- HEATMAPS SIMÉTRICOS 3×10 POR COR (ÚLTIMOS 30 DIAS) -->
+    <!-- HEATMAPS SIMÉTRICOS 4×7 POR COR (ÚLTIMAS 4 SEMANAS / 28 DIAS) -->
     ${heatmaps.map((hm) => {
-      const cells = buildRoutineHeatmap(state, hm.key, 30, today);
+      const cells = buildRoutineHeatmap(state, hm.key, 28, today);
       const activeCount = cells.filter((c) => c.level > 0).length;
       return `
         <section class="card ${hm.cardClass}">
@@ -88,9 +88,9 @@ export function renderEvolutionView(container, ctx) {
               <span class="card-icon-badge">${icon(hm.iconName, 15)}</span>
               ${hm.label}
             </div>
-            <span class="sub-banner-meta tabular">${activeCount} / 30 dias</span>
+            <span class="sub-banner-meta tabular">${activeCount} / 28 dias</span>
           </div>
-          <div class="heatmap-grid" aria-label="Mapa de consistência de ${hm.label} nos últimos 30 dias">
+          <div class="heatmap-grid" aria-label="Mapa de consistência de ${hm.label} nos últimos 28 dias">
             ${cells.map((c) => {
               const cls = [
                 c.level > 0 ? `l${c.level}` : (c.hardDay ? "hard" : ""),
