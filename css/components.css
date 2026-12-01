@@ -577,16 +577,19 @@
   color: var(--accent, var(--c-workout));
 }
 
-/* Heatmap Grid 28 Dias (4 linhas simétricas × 7 colunas = 4 semanas exatas) */
+/* Heatmap Grid 28 Dias (4 linhas simétricas × 7 colunas = 4 semanas exatas, tamanho compacto ~28px) */
 .heatmap-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 8px;
+  gap: 7px;
+  width: 100%;
+  max-width: 244px;
+  margin: 0 auto;
 }
 
 .heat-cell {
   aspect-ratio: 1;
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--bg-elevated);
   border: 1px solid rgba(255, 255, 255, 0.04);
 }
