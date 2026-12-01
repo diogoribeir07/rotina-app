@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS = {
   available_equipment: ["none", "wall", "chair_or_bed", "door_towel", "table"],
   favorite_exercise_ids: [],
   exercise_ratings: {},
+  mobility_prefs: {},
   workout_water_bonus_ml: 350,
   run_water_bonus_ml: 500,
   max_water_bonus_ml: 750,
@@ -293,6 +294,17 @@ export function normalizeState(raw) {
     .map(([id]) => id)
     .sort();
 
+  const cleanMobPrefs = {};
+  if (raw.settings && raw.settings.mobility_prefs && typeof raw.settings.mobility_prefs === "object" && !Array.isArray(raw.settings.mobility_prefs)) {
+    for (const [k, v] of Object.entries(raw.settings.mobility_prefs)) {
+      const id = String(k || "").trim();
+      if (id && (v === "like" || v === "dislike")) {
+        cleanMobPrefs[id] = v;
+      }
+    }
+  }
+  settings.mobility_prefs = cleanMobPrefs;
+
   settings.stats_start_date = /^\d{4}-\d{2}-\d{2}$/.test(String(settings.stats_start_date || ""))
     ? String(settings.stats_start_date)
     : null;
@@ -324,6 +336,14 @@ export function getExerciseRating(exerciseId, state) {
   const legacyFavs = state?.settings?.favorite_exercise_ids;
   if (Array.isArray(legacyFavs) && legacyFavs.includes(id)) return 5;
   return 3;
+}
+
+/** Devolve a preferência de mobilidade ("like" | "dislike" | null = neutro) */
+export function getMobilityPref(mobId, state) {
+  const id = String(mobId || "").trim();
+  if (!id) return null;
+  const v = state?.settings?.mobility_prefs?.[id];
+  return v === "like" || v === "dislike" ? v : null;
 }
 
 export function newId(prefix = "id") {

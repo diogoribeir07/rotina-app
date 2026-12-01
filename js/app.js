@@ -143,7 +143,12 @@ function openGuideModal(renderFn) {
 }
 
 async function persistAndScheduleSync(toastMessage) {
-  appState = await saveAppState(appState);
+  const saved = await saveAppState(appState);
+  if (appState && saved) {
+    Object.assign(appState, saved);
+  } else {
+    appState = saved;
+  }
   renderAll();
   if (toastMessage) showToast(toastMessage);
   scheduleSync();
@@ -280,6 +285,26 @@ const actions = {
     const cur = appState.settings?.exercise_ratings?.[canon] || 3;
     actions.setExerciseRating(canon, cur === 5 ? 3 : 5);
   },
+  setMobilityPref(mobId, pref) {
+    const id = String(mobId || "").trim();
+    if (!id) return;
+    const nextPrefs = Object.assign({}, appState.settings?.mobility_prefs || {});
+    const cur = nextPrefs[id] || null;
+    const target = pref === cur ? null : (pref === "like" || pref === "dislike" ? pref : null);
+    if (!target) {
+      delete nextPrefs[id];
+    } else {
+      nextPrefs[id] = target;
+    }
+    appState.settings = Object.assign({}, appState.settings, { mobility_prefs: nextPrefs });
+    const msg = target === "like"
+      ? "Gosto guardado (prioridade c/ rotação)"
+      : target === "dislike"
+        ? "Marcado Não gosto · substituído por variante"
+        : "Preferência reposta para neutro";
+    persistAndScheduleSync(msg);
+    return target;
+  },
   openWorkoutSheet: (templateOrId) => showWorkoutSheet(templateOrId, buildViewContext()),
   openCreateTemplateSheet: () => showCreateTemplateSheet(buildViewContext()),
   openRunImportSheet: (opts = {}) => showRunImportSheet(opts, buildViewContext()),
@@ -295,7 +320,9 @@ const actions = {
 
 function buildViewContext() {
   return {
-    state: appState,
+    get state() {
+      return appState;
+    },
     today: todayIso(),
     uiState,
     actions,
@@ -527,7 +554,7 @@ function handleQuickUrlParams() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=10").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=11").catch(() => {});
   }
 }
 

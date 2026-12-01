@@ -18,11 +18,12 @@ import {
   getProgressionChain
 } from "./exercises-db.js";
 import {
+  MOBILITY_BY_ID,
   MOBILITY_DB,
   RUN_LOAD_PROFILE,
   scoreMobilityMatch
 } from "./mobility-db.js";
-import { todayIso } from "./schema.js";
+import { getMobilityPref, todayIso } from "./schema.js";
 
 /** Mapeamento retrocompatível de IDs dos templates iniciais para a árvore biomecânica */
 export const LEGACY_EXERCISE_MAP = Object.freeze({
@@ -678,11 +679,52 @@ export function swapWorkoutExercise(plan, slotIndex, state = {}) {
 // 4. CALCULADORA DE MOBILIDADE PÓS-SESSÃO (TREINO / CORRIDA) E MATINAL
 // =============================================================================
 
+function computeMobilityRecencyMap(state, refDateIso = todayIso()) {
+  const recentPenalty = {};
+  for (const mLog of state?.mobilityLogs || []) {
+    if (!mLog || !mLog.date || !Array.isArray(mLog.exercise_ids)) continue;
+    const d = daysBetweenIso(mLog.date, refDateIso);
+    if (d === 1) {
+      mLog.exercise_ids.forEach((id) => { recentPenalty[id] = (recentPenalty[id] || 0) + 0.7; });
+    } else if (d === 2) {
+      mLog.exercise_ids.forEach((id) => { recentPenalty[id] = (recentPenalty[id] || 0) + 0.35; });
+    }
+  }
+  return recentPenalty;
+}
+
+function rankMobilityCandidates(items, scoreFn, state, refDateIso = todayIso()) {
+  const recentPenalty = computeMobilityRecencyMap(state, refDateIso);
+  const nonDisliked = [];
+  const dislikedFallback = [];
+
+  for (const item of items) {
+    const pref = getMobilityPref(item.id, state);
+    const base = scoreFn(item, recentPenalty[item.id] || 0);
+    if (pref === "dislike") {
+      dislikedFallback.push({ item, score: base - 4.0, pref });
+    } else {
+      const prefBoost = pref === "like" ? 0.65 : 0;
+      nonDisliked.push({ item, score: base + prefBoost, pref });
+    }
+  }
+
+  nonDisliked.sort((a, b) => b.score - a.score);
+  dislikedFallback.sort((a, b) => b.score - a.score);
+
+  // Mantém não-bloqueados à frente; bloqueados entram apenas se faltarem segundos mínimos
+  return {
+    preferredPool: nonDisliked,
+    fullPool: [...nonDisliked, ...dislikedFallback]
+  };
+}
+
 function selectDiverseMobilitySequence(scoredItems, targetSec = 240, minSec = 180, maxSec = 300) {
   const chosen = [];
   let totalSec = 0;
 
   for (const entry of scoredItems) {
+    if (chosen.some((c) => c.item.id === entry.item.id)) continue;
     if (totalSec + entry.item.duration_sec > maxSec && chosen.length >= 3) continue;
     chosen.push(entry);
     totalSec += entry.item.duration_sec;
@@ -691,7 +733,7 @@ function selectDiverseMobilitySequence(scoredItems, targetSec = 240, minSec = 18
 
   if (totalSec < minSec) {
     for (const entry of scoredItems) {
-      if (chosen.includes(entry)) continue;
+      if (chosen.some((c) => c.item.id === entry.item.id)) continue;
       if (totalSec + entry.item.duration_sec <= maxSec) {
         chosen.push(entry);
         totalSec += entry.item.duration_sec;
@@ -710,8 +752,8 @@ function selectDiverseMobilitySequence(scoredItems, targetSec = 240, minSec = 18
   };
 }
 
-/** Retorno à Calma Pós-Treino (3 a 5 min): cruza exatamente as séries feitas com `mobility-db.js` */
-export function generatePostWorkoutMobility(completedExercises = [], targetSec = 230) {
+/** Retorno à Calma Pós-Treino (3 a 5 min): cruza séries feitas + preferências + anti-monotonia */
+export function generatePostWorkoutMobility(completedExercises = [], targetSec = 230, state = {}, refDateIso = todayIso()) {
   const muscle_weights = {};
   const joint_load = {};
 
@@ -735,23 +777,28 @@ export function generatePostWorkoutMobility(completedExercises = [], targetSec =
   const hasLoad = Object.keys(muscle_weights).length > 0;
   const profile = hasLoad ? { muscle_weights, joint_load } : RUN_LOAD_PROFILE;
 
-  const scored = MOBILITY_DB
-    .filter((m) => m.contexts.includes("post_workout"))
-    .map((item) => ({ item, score: scoreMobilityMatch(item, profile) }))
-    .sort((a, b) => b.score - a.score);
+  const ctxItems = MOBILITY_DB.filter((m) => m.contexts.includes("post_workout"));
+  const { preferredPool, fullPool } = rankMobilityCandidates(
+    ctxItems,
+    (item, pen) => scoreMobilityMatch(item, profile) - pen,
+    state,
+    refDateIso
+  );
 
-  const seq = selectDiverseMobilitySequence(scored, targetSec, 180, 300);
+  const pool = preferredPool.length >= 4 ? preferredPool : fullPool;
+  const seq = selectDiverseMobilitySequence(pool, targetSec, 180, 300);
   return {
     type: "post_workout",
     title: "Retorno à Calma Pós-Treino",
     subtitle: "Descompressão calculada para os músculos e articulações desta sessão",
     total_sec: seq.total_sec,
-    exercises: seq.exercises
+    exercises: seq.exercises,
+    alternates: preferredPool.map((c) => c.item.id)
   };
 }
 
-/** Retorno à Calma Pós-Corrida (3.5 a 5 min): usa `RUN_LOAD_PROFILE` ajustado à elevação/distância */
-export function generatePostRunMobility(runObj = {}, targetSec = 240) {
+/** Retorno à Calma Pós-Corrida (3.5 a 5 min): `RUN_LOAD_PROFILE` + preferências + anti-monotonia */
+export function generatePostRunMobility(runObj = {}, targetSec = 240, state = {}, refDateIso = todayIso()) {
   const mw = Object.assign({}, RUN_LOAD_PROFILE.muscle_weights);
   const jl = Object.assign({}, RUN_LOAD_PROFILE.joint_load);
 
@@ -761,18 +808,23 @@ export function generatePostRunMobility(runObj = {}, targetSec = 240) {
     jl.ankle = 1.25;
   }
 
-  const scored = MOBILITY_DB
-    .filter((m) => m.contexts.includes("post_run"))
-    .map((item) => ({ item, score: scoreMobilityMatch(item, { muscle_weights: mw, joint_load: jl }) }))
-    .sort((a, b) => b.score - a.score);
+  const ctxItems = MOBILITY_DB.filter((m) => m.contexts.includes("post_run"));
+  const { preferredPool, fullPool } = rankMobilityCandidates(
+    ctxItems,
+    (item, pen) => scoreMobilityMatch(item, { muscle_weights: mw, joint_load: jl }) - pen,
+    state,
+    refDateIso
+  );
 
-  const seq = selectDiverseMobilitySequence(scored, targetSec, 180, 300);
+  const pool = preferredPool.length >= 4 ? preferredPool : fullPool;
+  const seq = selectDiverseMobilitySequence(pool, targetSec, 180, 300);
   return {
     type: "post_run",
     title: "Alongamento Pós-Corrida",
     subtitle: "Alívio focado em gémeos, tornozelos, flexores da anca e isquiotibiais",
     total_sec: seq.total_sec,
-    exercises: seq.exercises
+    exercises: seq.exercises,
+    alternates: preferredPool.map((c) => c.item.id)
   };
 }
 
@@ -785,21 +837,9 @@ function deterministicHash(str) {
   return (h >>> 0) / 4294967295;
 }
 
-/** Mobilidade Matinal ("Acordar o Corpo" · 3 a 5 min): varia suavemente todos os dias da semana */
+/** Mobilidade Matinal ("Acordar o Corpo" · 3 a 5 min): varia suavemente + respeita Gosto/Não gosto */
 export function generateMorningMobility(state = {}, dateIso = todayIso()) {
   const { acuteFatigue } = computeMuscleState(state, dateIso);
-
-  // Penalizar exercícios já feitos ontem / anteontem em sessões matinais
-  const recentPenalty = {};
-  for (const mLog of state?.mobilityLogs || []) {
-    if (!mLog || !mLog.date || !Array.isArray(mLog.exercise_ids)) continue;
-    const d = daysBetweenIso(mLog.date, dateIso);
-    if (d === 1) {
-      mLog.exercise_ids.forEach((id) => { recentPenalty[id] = (recentPenalty[id] || 0) + 0.65; });
-    } else if (d === 2) {
-      mLog.exercise_ids.forEach((id) => { recentPenalty[id] = (recentPenalty[id] || 0) + 0.3; });
-    }
-  }
 
   // Perfil matinal base (coluna torácica, lombar, anca e ombros) + 35% da rigidez residual de ontem
   const morningProfile = {
@@ -810,20 +850,24 @@ export function generateMorningMobility(state = {}, dateIso = todayIso()) {
     joint_load: { thoracic: 0.9, lumbar: 0.8, hip_flexor: 0.8, ankle: 0.65, shoulder: 0.7, glute: 0.65 }
   };
 
-  const candidates = MOBILITY_DB
-    .filter((m) => m.contexts.includes("morning"))
-    .map((item) => {
-      const base = scoreMobilityMatch(item, morningProfile);
-      const dayJitter = deterministicHash(`${dateIso}:${item.id}`) * 0.55;
-      const pen = recentPenalty[item.id] || 0;
-      return { item, score: base + dayJitter - pen };
-    });
+  const ctxItems = MOBILITY_DB.filter((m) => m.contexts.includes("morning"));
+  const { preferredPool, fullPool } = rankMobilityCandidates(
+    ctxItems,
+    (item, pen) => scoreMobilityMatch(item, morningProfile) + deterministicHash(`${dateIso}:${item.id}`) * 0.55 - pen,
+    state,
+    dateIso
+  );
+
+  const pickPhase = (phase) => {
+    const pref = preferredPool.filter((c) => c.item.order_priority === phase);
+    return pref.length > 0 ? pref : fullPool.filter((c) => c.item.order_priority === phase);
+  };
 
   // Garantir estrutura equilibrada: >=1 joint_prep + >=1 spinal_flow + >=1 deep_stretch
   const byPhase = {
-    joint_prep: candidates.filter((c) => c.item.order_priority === "joint_prep").sort((a, b) => b.score - a.score),
-    spinal_flow: candidates.filter((c) => c.item.order_priority === "spinal_flow").sort((a, b) => b.score - a.score),
-    deep_stretch: candidates.filter((c) => c.item.order_priority === "deep_stretch").sort((a, b) => b.score - a.score)
+    joint_prep: pickPhase("joint_prep"),
+    spinal_flow: pickPhase("spinal_flow"),
+    deep_stretch: pickPhase("deep_stretch")
   };
 
   const seeded = [
@@ -832,7 +876,8 @@ export function generateMorningMobility(state = {}, dateIso = todayIso()) {
     byPhase.spinal_flow[1],
     byPhase.deep_stretch[0],
     byPhase.joint_prep[1],
-    byPhase.deep_stretch[1]
+    byPhase.deep_stretch[1],
+    ...preferredPool
   ].filter(Boolean);
 
   const seq = selectDiverseMobilitySequence(seeded, 225, 180, 290);
@@ -841,6 +886,53 @@ export function generateMorningMobility(state = {}, dateIso = todayIso()) {
     title: "Acordar o Corpo (Mobilidade Matinal)",
     subtitle: "Fluxo suave de articulações e coluna adaptado ao dia de hoje",
     total_sec: seq.total_sec,
-    exercises: seq.exercises
+    exercises: seq.exercises,
+    alternates: preferredPool.map((c) => c.item.id)
   };
+}
+
+/**
+ * Substitui imediatamente um alongamento do plano pela melhor variante equivalente
+ * (mesmo contexto, não-bloqueada e ainda não presente na sessão).
+ */
+export function swapMobilityExercise(plan, index, state = {}) {
+  if (!plan || !Array.isArray(plan.exercises) || !plan.exercises[index]) return plan;
+  const current = plan.exercises[index];
+  const otherIds = new Set(plan.exercises.filter((_, i) => i !== index).map((e) => e.id));
+  const ctxKey = plan.type || "morning";
+
+  const candidateIds = [
+    ...(Array.isArray(plan.alternates) ? plan.alternates : []),
+    ...MOBILITY_DB.filter((m) => m.contexts.includes(ctxKey)).map((m) => m.id),
+    ...MOBILITY_DB.map((m) => m.id)
+  ].filter((id, pos, arr) => arr.indexOf(id) === pos);
+
+  const validPool = candidateIds
+    .map((id) => MOBILITY_BY_ID[id])
+    .filter((m) => m && m.id !== current.id && !otherIds.has(m.id) && getMobilityPref(m.id, state) !== "dislike");
+
+  if (validPool.length === 0) return plan;
+
+  // Prefere variante da mesma fase (`order_priority`) e com sobreposição muscular/articular
+  const replacement = validPool
+    .map((m) => {
+      const samePhase = m.order_priority === current.order_priority ? 1.2 : 0;
+      const overlap = scoreMobilityMatch(m, {
+        muscle_weights: current.muscle_relief || {},
+        joint_load: current.joint_relief || {}
+      });
+      const likeBonus = getMobilityPref(m.id, state) === "like" ? 0.5 : 0;
+      return { m, score: samePhase + overlap + likeBonus };
+    })
+    .sort((a, b) => b.score - a.score)[0].m;
+
+  const nextExercises = plan.exercises.slice();
+  nextExercises[index] = replacement;
+  const nextAlts = (plan.alternates || []).filter((id) => id !== current.id && getMobilityPref(id, state) !== "dislike");
+
+  return Object.assign({}, plan, {
+    exercises: nextExercises,
+    total_sec: nextExercises.reduce((s, x) => s + x.duration_sec, 0),
+    alternates: nextAlts
+  });
 }

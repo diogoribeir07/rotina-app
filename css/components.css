@@ -1229,6 +1229,61 @@
   border-color: var(--c-reading-border);
 }
 
+/* Preferências de Mobilidade: Gosto / Não Gosto (>= 44x44px) */
+.mob-pref-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.1s ease, color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mob-pref-btn:active {
+  transform: scale(0.93);
+}
+
+.mob-pref-btn.active.like {
+  color: var(--c-mobility);
+  background: var(--c-mobility-tint);
+  border-color: var(--c-mobility-border);
+}
+
+.mob-pref-btn.active.dislike {
+  color: var(--c-danger);
+  background: var(--c-danger-tint);
+  border-color: rgba(255, 69, 58, 0.45);
+}
+
+.mob-pref-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+
+.mob-pref-bar .btn {
+  min-height: 44px;
+}
+
+.mob-pref-bar .btn.active.like {
+  color: var(--c-mobility);
+  background: var(--c-mobility-tint);
+  border-color: var(--c-mobility-border);
+}
+
+.mob-pref-bar .btn.active.dislike {
+  color: var(--c-danger);
+  background: var(--c-danger-tint);
+  border-color: rgba(255, 69, 58, 0.45);
+}
+
+
 
 
 

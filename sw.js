@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rotina-pwa-v10';
+const CACHE_NAME = 'rotina-pwa-v11';
 const ASSETS = [
   './',
   './index.html',
@@ -67,6 +67,11 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+      .catch(() =>
+        caches.match(req, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          return req.mode === 'navigate' ? caches.match('./index.html') : Response.error();
+        })
+      )
   );
 });
