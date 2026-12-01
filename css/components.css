@@ -1108,5 +1108,127 @@
   color: var(--text-primary);
 }
 
+/* Escala de Afinidade 1–5 (Alvos táteis >= 44×44px, zero ruído visual) */
+.affinity-btn {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  transition: transform 0.1s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.affinity-btn:active {
+  transform: scale(0.93);
+}
+
+.affinity-btn.open {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.affinity-btn.r5 {
+  color: var(--c-reading);
+  background: var(--c-reading-tint);
+  border-color: var(--c-reading-border);
+}
+
+.affinity-btn.r4 {
+  color: var(--c-workout);
+  background: var(--c-workout-tint);
+  border-color: var(--c-workout-border);
+}
+
+.affinity-btn.r2 {
+  color: var(--text-secondary);
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.affinity-btn.r1 {
+  color: var(--c-danger);
+  background: var(--c-danger-tint);
+  border-color: rgba(255, 69, 58, 0.42);
+}
+
+.affinity-picker {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.affinity-pill {
+  min-height: 44px;
+  padding: 4px 2px;
+  border-radius: 11px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.1;
+  transition: transform 0.1s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.affinity-pill:active {
+  transform: scale(0.95);
+}
+
+.affinity-pill-num {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.affinity-pill-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.affinity-pill.active.r1 {
+  color: var(--c-danger);
+  background: var(--c-danger-tint);
+  border-color: rgba(255, 69, 58, 0.5);
+}
+
+.affinity-pill.active.r2 {
+  color: var(--text-primary);
+  background: rgba(148, 163, 184, 0.22);
+  border-color: rgba(148, 163, 184, 0.5);
+}
+
+.affinity-pill.active.r3 {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.affinity-pill.active.r4 {
+  color: var(--c-workout);
+  background: var(--c-workout-tint);
+  border-color: var(--c-workout-border);
+}
+
+.affinity-pill.active.r5 {
+  color: var(--c-reading);
+  background: var(--c-reading-tint);
+  border-color: var(--c-reading-border);
+}
+
+
 
 

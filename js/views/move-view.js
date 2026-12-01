@@ -10,6 +10,7 @@ import {
   formatClockMMSS,
   formatDuration,
   formatPace,
+  getExerciseRating,
   newId,
   nowTimeHM,
   parseDurationInput,
@@ -81,9 +82,47 @@ const EQUIP_LABELS = {
   door_towel: "Toalha na Porta"
 };
 
-function isFavExercise(exerciseId, state) {
+const AFFINITY_LEVELS = [
+  { val: 1, short: "Evitar" },
+  { val: 2, short: "Raro" },
+  { val: 3, short: "Normal" },
+  { val: 4, short: "Gosto" },
+  { val: 5, short: "Topo" }
+];
+
+const AFFINITY_DESC = {
+  1: "Evitar (bloqueado)",
+  2: "Pouco frequente",
+  3: "Neutro",
+  4: "Gosto (prioridade)",
+  5: "Favorito topo"
+};
+
+function exerciseRating(exerciseId, state) {
   const canon = resolveCanonicalExercise(exerciseId)?.id || exerciseId;
-  return (state.settings?.favorite_exercise_ids || []).includes(canon);
+  return getExerciseRating(canon, state);
+}
+
+function renderAffinityBtn(exId, rating, isOpen = false, actName = "toggle-rating-picker") {
+  const r = rating || 3;
+  const cls = `affinity-btn ${r !== 3 ? `r${r}` : ""} ${isOpen ? "open" : ""}`.trim();
+  const ic = r === 1 ? icon("ban", 15) : r >= 4 ? icon("starFilled", 14) : icon("star", 15);
+  const num = r === 3 ? "" : `<span class="tabular">${r}</span>`;
+  return `<button class="${cls}" data-act="${actName}" data-action="${actName}" data-ex-id="${esc(exId)}" aria-label="Afinidade ${r} de 5 (${AFFINITY_DESC[r]})" aria-expanded="${isOpen ? "true" : "false"}">${ic}${num}</button>`;
+}
+
+function renderAffinityPicker(exId, rating, actName = "set-rating", extraData = "") {
+  const r = rating || 3;
+  return `
+    <div class="affinity-picker" role="radiogroup" aria-label="Classificar exercício de 1 a 5">
+      ${AFFINITY_LEVELS.map((lvl) => `
+        <button class="affinity-pill r${lvl.val} ${r === lvl.val ? "active" : ""}" data-act="${actName}" data-action="${actName}" data-ex-id="${esc(exId)}" data-rating="${lvl.val}" ${extraData} aria-checked="${r === lvl.val ? "true" : "false"}">
+          <span class="affinity-pill-num tabular">${lvl.val}</span>
+          <span class="affinity-pill-lbl">${lvl.short}</span>
+        </button>
+      `).join("")}
+    </div>
+  `;
 }
 
 export function renderMoveView(container, ctx) {
@@ -99,9 +138,13 @@ export function renderMoveView(container, ctx) {
   uiState.workoutSelector = sel;
 
   const availEquip = new Set(state.settings?.available_equipment || ["none", "wall", "chair_or_bed", "door_towel", "table"]);
-  const favExercises = (state.settings?.favorite_exercise_ids || [])
-    .map((id) => EXERCISES_BY_ID[id])
-    .filter(Boolean);
+  const ratedEntries = EXERCISES_DB
+    .map((ex) => ({ ex, rating: exerciseRating(ex.id, state) }))
+    .filter((item) => item.rating !== 3)
+    .sort((a, b) => b.rating - a.rating || a.ex.tier - b.ex.tier);
+  const topRatedCount = ratedEntries.filter((x) => x.rating >= 4).length;
+  const lowRatedCount = ratedEntries.filter((x) => x.rating <= 2).length;
+  const openMovePickerId = uiState.openMoveRatingId || null;
   const templates = (state.workoutTemplates || []).slice().sort((a, b) => (a.sort_order || 99) - (b.sort_order || 99));
   const workouts = (state.workouts || []).slice().sort((a, b) => `${b.date} ${b.start_time || ""}`.localeCompare(`${a.date} ${a.start_time || ""}`));
   const runs = (state.runs || []).slice().sort((a, b) => `${b.date} ${b.time || ""}`.localeCompare(`${a.date} ${a.time || ""}`));
@@ -170,37 +213,42 @@ export function renderMoveView(container, ctx) {
         </button>
       </section>
 
-      <!-- EXERCÍCIOS FAVORITOS (PRIORIZADOS NA CALCULADORA) -->
-      <section class="card card-reading" aria-label="Exercícios favoritos">
+      <!-- AFINIDADE DE EXERCÍCIOS (ESCALA 1–5 + COOLDOWN ANTI-REPETIÇÃO) -->
+      <section class="card card-reading" aria-label="Afinidade de exercícios">
         <div class="card-head">
           <div class="card-label">
             <span class="card-icon-badge">${icon("starFilled", 15)}</span>
-            Exercícios Favoritos
+            Afinidade de Exercícios (1–5)
           </div>
           <button class="btn btn-sm btn-accent" data-action="open-favorites-manager">
             ${icon("search", 14)} Gerir (${EXERCISES_DB.length})
           </button>
         </div>
-        ${favExercises.length > 0 ? `
+        ${ratedEntries.length > 0 ? `
+          <div class="sub-banner-meta tabular">${topRatedCount} preferidos (4–5) · ${lowRatedCount} evitados/raros (1–2) · rotação automática ativa</div>
           <div class="list-stack">
-            ${favExercises.map((ex) => `
-              <div class="log-item">
-                <div class="sub-banner-info">
-                  <div class="sub-banner-title">${esc(ex.name)}</div>
-                  <div class="sub-banner-meta tabular">Nível ${ex.tier} · ${esc(EQUIP_LABELS[ex.equipment] || ex.equipment)} · Prioridade na calculadora</div>
+            ${ratedEntries.slice(0, 6).map(({ ex, rating }) => {
+              const isOpen = openMovePickerId === ex.id;
+              return `
+                <div class="log-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <div class="sub-banner-info">
+                      <div class="sub-banner-title">${esc(ex.name)}</div>
+                      <div class="sub-banner-meta tabular">Nível ${ex.tier} · ${esc(EQUIP_LABELS[ex.equipment] || ex.equipment)} · ${AFFINITY_DESC[rating]}</div>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-shrink:0;">
+                      <button class="help-btn" data-action="open-guide" data-ex-id="${esc(ex.id)}" aria-label="Ver guia do exercício">
+                        ${icon("help", 18)}
+                      </button>
+                      ${renderAffinityBtn(ex.id, rating, isOpen, "toggle-rating-picker")}
+                    </div>
+                  </div>
+                  ${isOpen ? renderAffinityPicker(ex.id, rating, "set-rating") : ""}
                 </div>
-                <div style="display:flex;gap:6px;flex-shrink:0;">
-                  <button class="help-btn" data-action="open-guide" data-ex-id="${esc(ex.id)}" aria-label="Ver guia do exercício">
-                    ${icon("help", 18)}
-                  </button>
-                  <button class="fav-btn active" data-action="toggle-fav" data-ex-id="${esc(ex.id)}" aria-label="Remover favorito">
-                    ${icon("starFilled", 17)}
-                  </button>
-                </div>
-              </div>
-            `).join("")}
+              `;
+            }).join("")}
           </div>
-        ` : `<div class="empty-state">Marca exercícios com estrela para a calculadora os priorizar nos teus treinos.</div>`}
+        ` : `<div class="empty-state">Todos os exercícios começam neutros (3/5). Classifica de <strong>1 (Evitar)</strong> a <strong>5 (Topo)</strong> para moldar a calculadora sem repetir sempre os mesmos.</div>`}
       </section>
 
       <!-- ROTINAS GUARDADAS -->
@@ -359,6 +407,13 @@ export function renderMoveView(container, ctx) {
       actions.openFavoritesManagerSheet();
     } else if (act === "open-guide") {
       actions.openExerciseGuide(btn.dataset.exId, "workout");
+    } else if (act === "toggle-rating-picker") {
+      const exId = btn.dataset.exId;
+      uiState.openMoveRatingId = uiState.openMoveRatingId === exId ? null : exId;
+      actions.rerender();
+    } else if (act === "set-rating") {
+      uiState.openMoveRatingId = null;
+      actions.setExerciseRating(btn.dataset.exId, Number(btn.dataset.rating));
     } else if (act === "toggle-fav") {
       actions.toggleFavoriteExercise(btn.dataset.exId);
     } else if (act === "start-workout") {
@@ -385,6 +440,7 @@ export function renderMoveView(container, ctx) {
 export function showSmartPreviewSheet(initialPlan, ctx) {
   const { state, openSheet, closeSheet } = ctx;
   let plan = initialPlan;
+  let openPickerExId = null;
 
   function unitLabel(unit) {
     if (unit === "sec") return "seg";
@@ -405,7 +461,8 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
 
       <div class="list-stack">
         ${plan.slots.map((sl, idx) => {
-          const fav = isFavExercise(sl.exercise_id, state);
+          const rating = exerciseRating(sl.exercise_id, state);
+          const isOpen = openPickerExId === sl.exercise_id;
           return `
           <div class="exercise-item">
             <div class="exercise-head">
@@ -414,17 +471,15 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
                 <div class="exercise-prev tabular">
                   <strong>${sl.sets} × ${sl.target} ${unitLabel(sl.unit)}</strong> · descanso ${sl.rest_sec}s
                 </div>
-                <div class="synergy-badge" style="margin-top:6px;--accent:${sl.is_favorite_match ? "var(--c-reading)" : "var(--c-workout)"};--accent-tint:${sl.is_favorite_match ? "var(--c-reading-tint)" : "var(--c-workout-tint)"};">
-                  ${sl.is_favorite_match ? icon("starFilled", 12) : ""} ${esc(sl.reason)}
+                <div class="synergy-badge" style="margin-top:6px;--accent:${rating === 5 || sl.favorite_relation === "promoted_lineage" ? "var(--c-reading)" : "var(--c-workout)"};--accent-tint:${rating === 5 || sl.favorite_relation === "promoted_lineage" ? "var(--c-reading-tint)" : "var(--c-workout-tint)"};">
+                  ${rating >= 4 || sl.favorite_relation === "promoted_lineage" ? icon("starFilled", 12) : ""} ${esc(sl.reason)}
                 </div>
               </div>
               <div style="display:flex;gap:6px;flex-shrink:0;">
                 <button class="help-btn" data-act="guide" data-ex-id="${esc(sl.exercise_id)}" aria-label="Ver guia técnico">
                   ${icon("help", 18)}
                 </button>
-                <button class="fav-btn ${fav ? "active" : ""}" data-act="toggle-fav" data-ex-id="${esc(sl.exercise_id)}" aria-label="${fav ? "Remover dos favoritos" : "Marcar como favorito"}">
-                  ${icon(fav ? "starFilled" : "star", 17)}
-                </button>
+                ${renderAffinityBtn(sl.exercise_id, rating, isOpen, "toggle-rating-picker")}
                 ${(sl.alternates || []).length > 1 ? `
                   <button class="btn btn-sm" style="flex-shrink:0;min-height:44px;" data-act="swap" data-idx="${idx}" aria-label="Trocar exercício">
                     ${icon("swap", 15)} Trocar
@@ -432,6 +487,7 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
                 ` : ""}
               </div>
             </div>
+            ${isOpen ? renderAffinityPicker(sl.exercise_id, rating, "set-rating", `data-idx="${idx}"`) : ""}
             <div class="exercise-prev" style="color:var(--text-secondary)">${esc(sl.cue)}</div>
           </div>
           `;
@@ -451,11 +507,24 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
         closeSheet();
       } else if (act === "guide") {
         ctx.actions.openExerciseGuide(btn.dataset.exId, "workout");
-      } else if (act === "toggle-fav") {
-        ctx.actions.toggleFavoriteExercise(btn.dataset.exId);
+      } else if (act === "toggle-rating-picker") {
+        const exId = btn.dataset.exId;
+        openPickerExId = openPickerExId === exId ? null : exId;
+        renderPanel(panel);
+      } else if (act === "set-rating") {
+        const exId = btn.dataset.exId;
+        const val = Number(btn.dataset.rating);
+        const idx = Number(btn.dataset.idx);
+        openPickerExId = null;
+        ctx.actions.setExerciseRating(exId, val);
+        // Se marcou como 1 (Evitar) na pré-visualização, substitui imediatamente por alternativa válida
+        if (val === 1 && Number.isInteger(idx)) {
+          plan = swapWorkoutExercise(plan, idx, state);
+        }
         renderPanel(panel);
       } else if (act === "swap") {
         const idx = Number(btn.dataset.idx);
+        openPickerExId = null;
         plan = swapWorkoutExercise(plan, idx, state);
         renderPanel(panel);
       } else if (act === "begin") {
@@ -498,6 +567,7 @@ export function showWorkoutSheet(templateOrId, ctx) {
   let restRemaining = 0;
   let restInterval = null;
   let feeling = "good";
+  let openPickerExId = null;
 
   const workingExercises = (tpl.exercises || []).map((ex) => {
     const lastPerf = getLastExercisePerformance(ex.exercise_id, state);
@@ -557,7 +627,8 @@ export function showWorkoutSheet(templateOrId, ctx) {
       <div class="list-stack">
         ${workingExercises.map((ex, ei) => {
           const canon = resolveCanonicalExercise(ex.exercise_id);
-          const fav = canon ? isFavExercise(canon.id, state) : false;
+          const rating = canon ? exerciseRating(canon.id, state) : 3;
+          const isOpen = canon && openPickerExId === canon.id;
           return `
           <div class="exercise-item">
             <div class="exercise-head">
@@ -570,13 +641,10 @@ export function showWorkoutSheet(templateOrId, ctx) {
                 <button class="help-btn" data-act="guide" data-ei="${ei}" aria-label="Ver guia do exercício">
                   ${icon("help", 18)}
                 </button>
-                ${canon ? `
-                  <button class="fav-btn ${fav ? "active" : ""}" data-act="toggle-fav" data-ex-id="${esc(canon.id)}" aria-label="${fav ? "Remover favorito" : "Favoritar exercício"}">
-                    ${icon(fav ? "starFilled" : "star", 17)}
-                  </button>
-                ` : ""}
+                ${canon ? renderAffinityBtn(canon.id, rating, isOpen, "toggle-rating-picker") : ""}
               </div>
             </div>
+            ${isOpen ? renderAffinityPicker(canon.id, rating, "set-rating") : ""}
             ${ex.canProgress && ex.next_variation ? `
               <div class="synergy-badge" style="--accent:var(--c-workout);--accent-tint:var(--c-workout-tint);">
                 ${icon("arrowUp", 14)} Pronto para subir: ${esc(ex.next_variation)}
@@ -607,19 +675,23 @@ export function showWorkoutSheet(templateOrId, ctx) {
 
       ${workingExercises.some((ex) => resolveCanonicalExercise(ex.exercise_id)) ? `
         <div class="field">
-          <label>Gostaste de algum exercício? Marca como favorito:</label>
+          <label>Ajustar afinidade (1–5) dos exercícios de hoje:</label>
           <div class="chip-row">
             ${workingExercises.map((ex) => {
               const canon = resolveCanonicalExercise(ex.exercise_id);
               if (!canon) return "";
-              const fav = isFavExercise(canon.id, state);
+              const r = exerciseRating(canon.id, state);
+              const chipCls = r >= 4 ? "active" : "";
               return `
-                <button class="fav-chip ${fav ? "active" : ""}" data-act="toggle-fav" data-ex-id="${esc(canon.id)}">
-                  ${icon(fav ? "starFilled" : "star", 14)} ${esc(ex.name.split(" (")[0])}
+                <button class="fav-chip ${chipCls}" data-act="toggle-rating-picker" data-ex-id="${esc(canon.id)}">
+                  ${r === 1 ? icon("ban", 13) : icon(r >= 4 ? "starFilled" : "star", 14)} ${esc(ex.name.split(" (")[0])} <strong class="tabular">${r}/5</strong>
                 </button>
               `;
             }).join("")}
           </div>
+          ${openPickerExId && workingExercises.some((ex) => resolveCanonicalExercise(ex.exercise_id)?.id === openPickerExId)
+            ? renderAffinityPicker(openPickerExId, exerciseRating(openPickerExId, state), "set-rating")
+            : ""}
         </div>
       ` : ""}
 
@@ -652,6 +724,14 @@ export function showWorkoutSheet(templateOrId, ctx) {
       } else if (act === "guide") {
         const exObj = workingExercises[Number(btn.dataset.ei)];
         if (exObj) ctx.actions.openExerciseGuide(exObj, "workout");
+      } else if (act === "toggle-rating-picker") {
+        const exId = btn.dataset.exId;
+        openPickerExId = openPickerExId === exId ? null : exId;
+        renderPanel(panel);
+      } else if (act === "set-rating") {
+        openPickerExId = null;
+        ctx.actions.setExerciseRating(btn.dataset.exId, Number(btn.dataset.rating));
+        renderPanel(panel);
       } else if (act === "toggle-fav") {
         ctx.actions.toggleFavoriteExercise(btn.dataset.exId);
         renderPanel(panel);
@@ -1206,13 +1286,16 @@ export function showPostRunMobilitySheet(runObj, ctx) {
   showDynamicMobilitySheet(plan, { linkedRunId: runObj?.id || null, autoStart: false }, ctx);
 }
 
-/** Folha para explorar e gerir favoritos entre os 55 exercícios da base biomecânica */
+/** Folha para explorar e classificar afinidade (1–5) dos 55 exercícios da base biomecânica */
 export function showFavoritesManagerSheet(ctx) {
   const { state, openSheet, closeSheet, actions } = ctx;
-  let zoneFilter = "all";
+  let filterKey = "all";
+  let openPickerExId = null;
 
-  const ZONES = [
+  const FILTERS = [
     { id: "all", label: "Todos" },
+    { id: "liked", label: "Topo (4–5)" },
+    { id: "low", label: "Evitados (1–2)" },
     { id: "upper_push", label: "Empurrar" },
     { id: "upper_pull", label: "Puxar" },
     { id: "legs", label: "Pernas" },
@@ -1220,52 +1303,62 @@ export function showFavoritesManagerSheet(ctx) {
   ];
 
   function renderPanel(panel) {
-    const list = EXERCISES_DB.filter((e) => zoneFilter === "all" || e.zone === zoneFilter);
-    const favCount = (state.settings?.favorite_exercise_ids || []).length;
+    const list = EXERCISES_DB.filter((e) => {
+      const r = exerciseRating(e.id, state);
+      if (filterKey === "all") return true;
+      if (filterKey === "liked") return r >= 4;
+      if (filterKey === "low") return r <= 2;
+      return e.zone === filterKey;
+    });
+    const topCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) >= 4).length;
+    const blockedCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) === 1).length;
 
     panel.innerHTML = `
       <div class="sheet-handle"></div>
       <div class="sheet-head">
         <div>
-          <h2 class="sheet-title">Gerir Exercícios Favoritos</h2>
-          <div class="sub-banner-meta tabular">${favCount} ${favCount === 1 ? "favorito ativo" : "favoritos ativos"} · priorizados na calculadora</div>
+          <h2 class="sheet-title">Afinidade de Exercícios (1–5)</h2>
+          <div class="sub-banner-meta tabular">${topCount} preferidos (4–5) · ${blockedCount} bloqueados (1) · default 3</div>
         </div>
         <button class="icon-btn" style="width:38px;height:38px;" data-act="close" aria-label="Fechar">${icon("close", 18)}</button>
       </div>
 
       <div class="chip-row">
-        ${ZONES.map((z) => `
-          <button class="chip-btn ${zoneFilter === z.id ? "active" : ""}" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);--accent-border:var(--c-reading-border);" data-zone="${z.id}">${z.label}</button>
+        ${FILTERS.map((z) => `
+          <button class="chip-btn ${filterKey === z.id ? "active" : ""}" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);--accent-border:var(--c-reading-border);" data-zone="${z.id}">${z.label}</button>
         `).join("")}
       </div>
 
       <div class="list-stack">
-        ${list.map((ex) => {
-          const fav = isFavExercise(ex.id, state);
+        ${list.length > 0 ? list.map((ex) => {
+          const rating = exerciseRating(ex.id, state);
+          const isOpen = openPickerExId === ex.id;
           return `
-            <div class="log-item">
-              <div class="sub-banner-info">
-                <div class="sub-banner-title">${esc(ex.name)}</div>
-                <div class="sub-banner-meta tabular">Nível ${ex.tier} · ${esc(EQUIP_LABELS[ex.equipment] || ex.equipment)}</div>
+            <div class="log-item" style="flex-direction:column;align-items:stretch;gap:6px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div class="sub-banner-info">
+                  <div class="sub-banner-title">${esc(ex.name)}</div>
+                  <div class="sub-banner-meta tabular">Nível ${ex.tier} · ${esc(EQUIP_LABELS[ex.equipment] || ex.equipment)} · ${AFFINITY_DESC[rating]}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0;">
+                  <button class="help-btn" data-act="guide" data-ex-id="${esc(ex.id)}" aria-label="Ver guia do exercício">
+                    ${icon("help", 18)}
+                  </button>
+                  ${renderAffinityBtn(ex.id, rating, isOpen, "toggle-rating-picker")}
+                </div>
               </div>
-              <div style="display:flex;gap:6px;flex-shrink:0;">
-                <button class="help-btn" data-act="guide" data-ex-id="${esc(ex.id)}" aria-label="Ver guia do exercício">
-                  ${icon("help", 18)}
-                </button>
-                <button class="fav-btn ${fav ? "active" : ""}" data-act="toggle-fav" data-ex-id="${esc(ex.id)}" aria-label="${fav ? "Remover favorito" : "Favoritar"}">
-                  ${icon(fav ? "starFilled" : "star", 17)}
-                </button>
-              </div>
+              ${isOpen ? renderAffinityPicker(ex.id, rating, "set-rating") : ""}
             </div>
           `;
-        }).join("")}
+        }).join("") : `<div class="empty-state">Sem exercícios neste filtro.</div>`}
       </div>
     `;
 
     panel.onclick = (e) => {
       const zBtn = e.target.closest("[data-zone]");
       if (zBtn) {
-        zoneFilter = zBtn.dataset.zone;
+        filterKey = zBtn.dataset.zone;
+        openPickerExId = null;
         renderPanel(panel);
         return;
       }
@@ -1276,8 +1369,15 @@ export function showFavoritesManagerSheet(ctx) {
         actions.openExerciseGuide(btn.dataset.exId, "workout");
         return;
       }
-      if (btn.dataset.act === "toggle-fav") {
-        actions.toggleFavoriteExercise(btn.dataset.exId);
+      if (btn.dataset.act === "toggle-rating-picker") {
+        const exId = btn.dataset.exId;
+        openPickerExId = openPickerExId === exId ? null : exId;
+        renderPanel(panel);
+        return;
+      }
+      if (btn.dataset.act === "set-rating") {
+        openPickerExId = null;
+        actions.setExerciseRating(btn.dataset.exId, Number(btn.dataset.rating));
         renderPanel(panel);
       }
     };
@@ -1315,12 +1415,16 @@ export function showExerciseGuideModal(itemOrId, accentType, ctx) {
     ? `${resolved.bilateral ? "Ambos os lados" : "Bilateral simultâneo"} · ${resolved.duration_sec || 40}s`
     : (resolved.tier ? `Nível ${resolved.tier} · ${EQUIP_LABELS[resolved.equipment] || resolved.equipment || "Chão"}` : "Exercício personalizado");
 
+  const canonWorkout = !isMob ? resolveCanonicalExercise(resolved.id || resolved.exercise_id) : null;
+
   openGuideModal((panel) => {
     panel.style.setProperty("--accent", accentVar);
     panel.style.setProperty("--accent-tint", accentTint);
     panel.style.setProperty("--accent-border", accentBorder);
 
-    panel.innerHTML = `
+    function renderGuideBody() {
+      const curRating = canonWorkout ? exerciseRating(canonWorkout.id, ctx.state) : 3;
+      panel.innerHTML = `
       <div class="sheet-handle"></div>
       <div class="sheet-head">
         <div style="min-width:0;">
@@ -1361,6 +1465,13 @@ export function showExerciseGuideModal(itemOrId, accentType, ctx) {
         </div>
       </div>
 
+      ${canonWorkout ? `
+        <div class="field">
+          <label>Afinidade na calculadora (${curRating}/5 · ${AFFINITY_DESC[curRating]})</label>
+          ${renderAffinityPicker(canonWorkout.id, curRating, "guide-set-rating")}
+        </div>
+      ` : ""}
+
       <a class="btn btn-accent" href="${esc(guide.videoUrl)}" target="_blank" rel="noopener noreferrer">
         ${icon("externalLink", 16)} Ver execução em vídeo (YouTube)
       </a>
@@ -1369,8 +1480,17 @@ export function showExerciseGuideModal(itemOrId, accentType, ctx) {
         ${icon("check", 16)} Entendido
       </button>
     `;
+    }
+
+    renderGuideBody();
 
     panel.onclick = (e) => {
+      const rateBtn = e.target.closest('[data-act="guide-set-rating"]');
+      if (rateBtn && canonWorkout) {
+        ctx.actions.setExerciseRating(canonWorkout.id, Number(rateBtn.dataset.rating));
+        renderGuideBody();
+        return;
+      }
       const btn = e.target.closest("[data-guide-act]");
       if (btn && btn.dataset.guideAct === "close") {
         closeGuideModal();

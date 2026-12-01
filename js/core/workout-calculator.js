@@ -260,70 +260,162 @@ function prescribeTargetForExercise(ex, lastPatternPerf, energy) {
   };
 }
 
-function buildFavoriteSet(options, state) {
-  const raw = Array.isArray(options?.favoriteIds)
+function buildRatingsMap(options, state) {
+  const out = new Map();
+  const rawRatings = (options && options.exerciseRatings && typeof options.exerciseRatings === "object")
+    ? options.exerciseRatings
+    : state?.settings?.exercise_ratings;
+
+  if (rawRatings && typeof rawRatings === "object") {
+    for (const [id, val] of Object.entries(rawRatings)) {
+      const resolved = resolveCanonicalExercise(id);
+      const r = Math.round(Number(val));
+      if (resolved && r >= 1 && r <= 5 && r !== 3) {
+        out.set(resolved.id, r);
+      }
+    }
+  }
+
+  // Retrocompatibilidade: aceita options.favoriteIds explícito ou legacy favorite_exercise_ids
+  const legacyFavs = Array.isArray(options?.favoriteIds)
     ? options.favoriteIds
-    : (state?.settings?.favorite_exercise_ids || []);
-  const out = new Set();
-  for (const id of raw) {
+    : (!rawRatings || Object.keys(rawRatings).length === 0 ? (state?.settings?.favorite_exercise_ids || []) : []);
+  for (const id of legacyFavs) {
     const resolved = resolveCanonicalExercise(id);
-    if (resolved) out.add(resolved.id);
+    if (resolved && !out.has(resolved.id)) {
+      out.set(resolved.id, 5);
+    }
   }
   return out;
 }
 
+function getRatingFromMap(exId, ratingsMap) {
+  if (!ratingsMap || !exId) return 3;
+  const r = ratingsMap.get(exId);
+  return (r >= 1 && r <= 5) ? r : 3;
+}
+
 /**
- * Calcula o bónus de favorito (`favoriteBoost`) com guarda de fadiga e continuidade na cadeia `prev_id`/`next_id`:
- * - Favorito direto no nível certo: +1.35 * favMult
- * - Evolução natural (`tier === idealTier > fav.tier`) na mesma cadeia favorita: +1.45 * favMult
- * - Regressão protetora (`tier === idealTier < fav.tier` em dia leve): +0.90 * favMult
+ * Calcula o ajuste de afinidade (escala 1..5) com guarda de fadiga e herança na cadeia `prev_id`/`next_id`:
+ * - 1 (Evitar): -3.50 (excluído previamente salvo último recurso)
+ * - 2 (Pouco frequente): -0.85
+ * - 3 (Neutro): 0
+ * - 4 (Gosto): +0.65 * fatigueMult
+ * - 5 (Favorito topo): +1.35 * fatigueMult (+ herança +1.15 em subida de nível ou +0.80 em dia leve)
  */
-export function computeFavoriteBoost(ex, favSet, idealTier, acuteFatigueAvg, energy = "normal") {
-  if (!favSet || favSet.size === 0) {
-    return { boost: 0, relation: null };
-  }
-  const favMult = acuteFatigueAvg < 1.5
+export function computeAffinityAdjustment(ex, ratingsMap, idealTier, acuteFatigueAvg, energy = "normal") {
+  const directRating = getRatingFromMap(ex.id, ratingsMap);
+  const fatigueMult = acuteFatigueAvg < 1.5
     ? 1.0
     : Math.max(0.25, 1.0 - (acuteFatigueAvg - 1.5) / 2.0);
 
-  const patternFavs = [];
-  for (const fid of favSet) {
-    const fEx = EXERCISES_BY_ID[fid];
-    if (fEx && fEx.pattern === ex.pattern) patternFavs.push(fEx);
+  if (directRating === 1) {
+    return { boost: -3.5, rating: 1, relation: "blocked_fallback" };
   }
-  if (patternFavs.length === 0) {
-    return { boost: 0, relation: null };
+  if (directRating === 2) {
+    return { boost: -0.85, rating: 2, relation: "low_affinity" };
+  }
+  if (directRating === 5) {
+    return { boost: Math.round(1.35 * fatigueMult * 1000) / 1000, rating: 5, relation: "direct" };
+  }
+  if (directRating === 4) {
+    return { boost: Math.round(0.65 * fatigueMult * 1000) / 1000, rating: 4, relation: "liked" };
   }
 
-  const isDirectFav = favSet.has(ex.id);
-  const highestFavTier = Math.max(...patternFavs.map((f) => f.tier));
-  const lowestFavTier = Math.min(...patternFavs.map((f) => f.tier));
+  // Exercício neutro (3): verifica herança de linhagem de favoritos de topo (5) no mesmo padrão
+  const topFavsInPattern = [];
+  if (ratingsMap) {
+    for (const [fid, r] of ratingsMap.entries()) {
+      if (r !== 5) continue;
+      const fEx = EXERCISES_BY_ID[fid];
+      if (fEx && fEx.pattern === ex.pattern) topFavsInPattern.push(fEx);
+    }
+  }
+  if (topFavsInPattern.length > 0) {
+    const highestFavTier = Math.max(...topFavsInPattern.map((f) => f.tier));
+    const lowestFavTier = Math.min(...topFavsInPattern.map((f) => f.tier));
+    if (ex.tier === idealTier && idealTier > highestFavTier) {
+      return { boost: Math.round(1.15 * fatigueMult * 1000) / 1000, rating: 3, relation: "promoted_lineage" };
+    }
+    if (energy === "light" && ex.tier === idealTier && idealTier < lowestFavTier) {
+      return { boost: Math.round(0.8 * fatigueMult * 1000) / 1000, rating: 3, relation: "deload_lineage" };
+    }
+  }
 
-  // Se o utilizador evoluiu além do tier favoritado, promove a linhagem favorita para `idealTier`
-  if (!isDirectFav && ex.tier === idealTier && idealTier > highestFavTier) {
-    return { boost: Math.round(1.45 * favMult * 1000) / 1000, relation: "promoted_lineage" };
-  }
-  if (isDirectFav) {
-    return { boost: Math.round(1.35 * favMult * 1000) / 1000, relation: "direct" };
-  }
-  if (energy === "light" && ex.tier === idealTier && idealTier < lowestFavTier) {
-    return { boost: Math.round(0.9 * favMult * 1000) / 1000, relation: "deload_lineage" };
-  }
-  return { boost: 0, relation: null };
+  return { boost: 0, rating: 3, relation: null };
 }
 
-function buildSlotFromExercise(ex, lastPerf, energy, acuteAvg, alternates, favRelation = null) {
+/**
+ * Cooldown Anti-Repetição (`Recency Cooldown`):
+ * Analisa as últimas sessões concluídas onde `pattern` foi treinado (mais recente = k=0).
+ * Penaliza repetições seguidas do mesmo `exercise_id` para rodar variações 5/4/3 sem monotonia.
+ */
+export function computeRecencyPenalty(exId, pattern, state, refDateIso = todayIso()) {
+  const sorted = (state?.workouts || []).slice().sort((a, b) => {
+    const ka = `${a.date || ""} ${a.start_time || ""}`;
+    const kb = `${b.date || ""} ${b.start_time || ""}`;
+    return ka < kb ? 1 : ka > kb ? -1 : 0;
+  });
+
+  const patternSessions = [];
+  for (const w of sorted) {
+    if (!w || !w.date) continue;
+    const deltaDays = daysBetweenIso(w.date, refDateIso);
+    if (deltaDays < 0 || deltaDays > 30) continue;
+    const ids = new Set();
+    for (const exLog of w.exercises || []) {
+      const dbEx = resolveCanonicalExercise(exLog.exercise_id);
+      if (!dbEx || dbEx.pattern !== pattern) continue;
+      const doneSets = (exLog.sets || []).filter((s) => s && s.completed !== false);
+      if (doneSets.length > 0) ids.add(dbEx.id);
+    }
+    if (ids.size > 0) {
+      patternSessions.push({ deltaDays, ids });
+      if (patternSessions.length >= 3) break;
+    }
+  }
+
+  if (patternSessions.length === 0) return 0;
+
+  const s0 = patternSessions[0];
+  const s1 = patternSessions[1];
+  const in0 = s0.ids.has(exId) && s0.deltaDays <= 14;
+  const in1 = !!(s1 && s1.ids.has(exId));
+
+  if (in0 && in1) {
+    return 1.65;
+  }
+  if (in0) {
+    const pen = 1.1 - 0.05 * Math.max(0, s0.deltaDays - 5);
+    return Math.round(Math.max(0.65, Math.min(1.1, pen)) * 1000) / 1000;
+  }
+  if (in1 && s1.deltaDays <= 10) {
+    return 0.35;
+  }
+  return 0;
+}
+
+function buildSlotFromExercise(ex, lastPerf, energy, acuteAvg, alternates, affinityInfo = null) {
   const presc = prescribeTargetForExercise(ex, lastPerf, energy);
+  const relation = affinityInfo?.relation || null;
+  const rating = affinityInfo?.rating || 3;
+
   let reasonTag = acuteAvg < 0.35 && presc.reason.includes("Base")
     ? `Nível ${ex.tier} · Grupo descansado`
     : presc.reason;
 
-  if (favRelation === "promoted_lineage") {
+  if (relation === "blocked_fallback") {
+    reasonTag = `Último recurso (equipamento) · Nível ${ex.tier}`;
+  } else if (relation === "promoted_lineage") {
     reasonTag = `Evolução do favorito · Nível ${ex.tier}`;
-  } else if (favRelation === "direct") {
+  } else if (relation === "direct") {
     reasonTag = presc.reason.includes("Progressão") || presc.reason.includes("Subida")
-      ? `Favorito · ${presc.reason}`
-      : `Favorito · Nível ${ex.tier}`;
+      ? `Favorito 5/5 · ${presc.reason}`
+      : `Favorito 5/5 · Nível ${ex.tier}`;
+  } else if (relation === "liked") {
+    reasonTag = presc.reason.includes("Progressão") || presc.reason.includes("Subida")
+      ? `Gosto 4/5 · ${presc.reason}`
+      : `Gosto 4/5 · Nível ${ex.tier}`;
   }
 
   const slot = {
@@ -341,8 +433,9 @@ function buildSlotFromExercise(ex, lastPerf, energy, acuteAvg, alternates, favRe
     target: presc.target,
     rest_sec: presc.rest_sec,
     fatigue_score: Math.round(acuteAvg * 100) / 100,
-    is_favorite_match: !!favRelation,
-    favorite_relation: favRelation,
+    rating,
+    is_favorite_match: relation === "direct" || relation === "promoted_lineage" || relation === "liked",
+    favorite_relation: relation,
     reason: reasonTag,
     alternates: alternates || []
   };
@@ -421,12 +514,24 @@ export function generateSmartWorkout(options = {}, state = {}, refDateIso = toda
   const equipSet = normalizeEquipmentSet(options.equipment || state?.settings?.available_equipment);
 
   const { acuteFatigue, balanceBonus } = computeMuscleState(state, refDateIso);
-  const favSet = buildFavoriteSet(options, state);
+  const ratingsMap = buildRatingsMap(options, state);
   const energyTargetCost = energy === "light" ? 1.8 : energy === "hard" ? 4.0 : 2.8;
 
-  // Ordenar padrões candidatos: no modo 'auto', privilegia padrões mais descansados, menos trabalhados no mês e com favoritos frescos
+  // Ordenar padrões candidatos: no modo 'auto', privilegia padrões descansados, equilibrados e com afinidade positiva
   let candidatePatterns = FOCUS_PRESETS[focusKey].patterns.slice();
   if (focusKey === "auto") {
+    const patternAffinityBonus = (chain, fat) => {
+      if (chain.length === 0) return -3.0;
+      const ratings = chain.map((e) => getRatingFromMap(e.id, ratingsMap));
+      const maxR = Math.max(...ratings);
+      if (maxR <= 1) return -2.5;
+      if (maxR <= 2) return -0.6;
+      if (fat >= 1.0) return 0;
+      if (maxR === 5) return 0.45;
+      if (maxR === 4) return 0.25;
+      return 0;
+    };
+
     candidatePatterns.sort((pa, pb) => {
       const chainA = getProgressionChain(pa).filter((e) => equipSet.has(e.equipment));
       const chainB = getProgressionChain(pb).filter((e) => equipSet.has(e.equipment));
@@ -434,10 +539,10 @@ export function generateSmartWorkout(options = {}, state = {}, refDateIso = toda
       const sampleB = chainB[Math.min(1, chainB.length - 1)] || getProgressionChain(pb)[0];
       const fatA = weightedMuscleAvg(sampleA, acuteFatigue);
       const fatB = weightedMuscleAvg(sampleB, acuteFatigue);
-      const hasFavA = chainA.some((e) => favSet.has(e.id)) && fatA < 1.0 ? 0.55 : 0;
-      const hasFavB = chainB.some((e) => favSet.has(e.id)) && fatB < 1.0 ? 0.55 : 0;
-      const scoreA = weightedMuscleAvg(sampleA, balanceBonus) * 1.3 + hasFavA - fatA * 1.6;
-      const scoreB = weightedMuscleAvg(sampleB, balanceBonus) * 1.3 + hasFavB - fatB * 1.6;
+      const affA = patternAffinityBonus(chainA, fatA);
+      const affB = patternAffinityBonus(chainB, fatB);
+      const scoreA = weightedMuscleAvg(sampleA, balanceBonus) * 1.3 + affA - fatA * 1.6;
+      const scoreB = weightedMuscleAvg(sampleB, balanceBonus) * 1.3 + affB - fatB * 1.6;
       return scoreB - scoreA;
     });
   }
@@ -450,8 +555,12 @@ export function generateSmartWorkout(options = {}, state = {}, refDateIso = toda
 
   for (const pattern of chosenPatterns) {
     if (rawSlots.length >= targetSlotCount) break;
-    const availChain = getProgressionChain(pattern).filter((e) => equipSet.has(e.equipment));
-    if (availChain.length === 0) continue;
+    const equipChain = getProgressionChain(pattern).filter((e) => equipSet.has(e.equipment));
+    if (equipChain.length === 0) continue;
+
+    // Exclui exercícios com afinidade 1 (Evitar) sempre que exista >= 1 alternativa compatível
+    const nonBlockedChain = equipChain.filter((e) => getRatingFromMap(e.id, ratingsMap) > 1);
+    const availChain = nonBlockedChain.length > 0 ? nonBlockedChain : equipChain;
 
     const lastPerf = getLastPatternPerformance(pattern, state);
     let idealTier = energy === "light" ? 1 : 2;
@@ -472,21 +581,25 @@ export function generateSmartWorkout(options = {}, state = {}, refDateIso = toda
       const bal = weightedMuscleAvg(ex, balanceBonus);
       const fat = weightedMuscleAvg(ex, acuteFatigue);
       const eFit = 1.0 - 0.15 * Math.abs(ex.fatigue_cost - energyTargetCost);
-      const favInfo = computeFavoriteBoost(ex, favSet, idealTier, fat, energy);
-      const score = 2.2 * tierFit + 1.4 * bal + 0.8 * eFit + favInfo.boost - 1.7 * fat;
-      return { ex, score, fat, favRelation: favInfo.relation };
+      const affInfo = computeAffinityAdjustment(ex, ratingsMap, idealTier, fat, energy);
+      const recencyPen = computeRecencyPenalty(ex.id, pattern, state, refDateIso);
+      const score = 2.2 * tierFit + 1.4 * bal + 0.8 * eFit + affInfo.boost - recencyPen - 1.7 * fat;
+      return { ex, score, fat, affInfo, recencyPen };
     }).sort((a, b) => b.score - a.score);
 
     const best = scored.find((c) => !usedIds.has(c.ex.id)) || scored[0];
     usedIds.add(best.ex.id);
 
-    // Alternativas para o botão "Trocar exercício" (mesmo padrão primeiro, depois mesma zona com favoritos à frente)
+    // Alternativas para "Trocar exercício": exclui bloqueados (1) e ordena por afinidade + frescura
     const sameZoneExtras = EXERCISES_DB
-      .filter((e) => e.pattern !== pattern && e.zone === best.ex.zone && equipSet.has(e.equipment))
+      .filter((e) => e.pattern !== pattern && e.zone === best.ex.zone && equipSet.has(e.equipment) && getRatingFromMap(e.id, ratingsMap) > 1)
       .sort((a, b) => {
-        const fa = favSet.has(a.id) ? 1 : 0;
-        const fb = favSet.has(b.id) ? 1 : 0;
-        if (fb !== fa) return fb - fa;
+        const ra = getRatingFromMap(a.id, ratingsMap);
+        const rb = getRatingFromMap(b.id, ratingsMap);
+        if (rb !== ra) return rb - ra;
+        const pa = computeRecencyPenalty(a.id, a.pattern, state, refDateIso);
+        const pb = computeRecencyPenalty(b.id, b.pattern, state, refDateIso);
+        if (pa !== pb) return pa - pb;
         return Math.abs(a.tier - idealTier) - Math.abs(b.tier - idealTier);
       });
 
@@ -495,7 +608,7 @@ export function generateSmartWorkout(options = {}, state = {}, refDateIso = toda
       ...sameZoneExtras.map((e) => e.id)
     ].filter((id, idx, arr) => arr.indexOf(id) === idx);
 
-    rawSlots.push(buildSlotFromExercise(best.ex, lastPerf, energy, best.fat, altList, best.favRelation));
+    rawSlots.push(buildSlotFromExercise(best.ex, lastPerf, energy, best.fat, altList, best.affInfo));
   }
 
   const fitted = fitSlotsToTimeBudget(rawSlots, durationMin, energy);
@@ -526,8 +639,11 @@ export function swapWorkoutExercise(plan, slotIndex, state = {}) {
   const slots = plan.slots.map((s) => Object.assign({}, s, { range: s.range.slice(), alternates: (s.alternates || []).slice() }));
   const currentSlot = slots[slotIndex];
   const otherIds = new Set(slots.filter((_, i) => i !== slotIndex).map((s) => s.exercise_id));
+  const ratingsMap = buildRatingsMap({}, state);
 
-  const candidates = (currentSlot.alternates || []).filter((id) => !otherIds.has(id));
+  const rawCandidates = (currentSlot.alternates || []).filter((id) => !otherIds.has(id));
+  const nonBlocked = rawCandidates.filter((id) => id === currentSlot.exercise_id || getRatingFromMap(id, ratingsMap) > 1);
+  const candidates = nonBlocked.length > 1 ? nonBlocked : rawCandidates;
   if (candidates.length <= 1) return plan;
 
   const curIdx = candidates.indexOf(currentSlot.exercise_id);
@@ -536,12 +652,19 @@ export function swapWorkoutExercise(plan, slotIndex, state = {}) {
   if (!nextEx) return plan;
 
   const { acuteFatigue } = computeMuscleState(state, todayIso());
-  const favSet = buildFavoriteSet({}, state);
   const lastPerf = getLastPatternPerformance(nextEx.pattern, state);
   const acuteAvg = weightedMuscleAvg(nextEx, acuteFatigue);
-  const favInfo = computeFavoriteBoost(nextEx, favSet, nextEx.tier, acuteAvg);
+  const affInfo = computeAffinityAdjustment(nextEx, ratingsMap, nextEx.tier, acuteAvg, plan.energy || "normal");
 
-  slots[slotIndex] = buildSlotFromExercise(nextEx, lastPerf, plan.energy || "normal", acuteAvg, currentSlot.alternates, favInfo.relation);
+  const nextAlternates = currentSlot.alternates.filter((id) => id === nextId || getRatingFromMap(id, ratingsMap) > 1);
+  slots[slotIndex] = buildSlotFromExercise(
+    nextEx,
+    lastPerf,
+    plan.energy || "normal",
+    acuteAvg,
+    nextAlternates.length > 1 ? nextAlternates : currentSlot.alternates,
+    affInfo
+  );
   const fitted = fitSlotsToTimeBudget(slots, plan.durationMin || 25, plan.energy || "normal");
 
   return Object.assign({}, plan, {

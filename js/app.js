@@ -247,22 +247,38 @@ const actions = {
   openSmartPreviewSheet: (plan) => showSmartPreviewSheet(plan, buildViewContext()),
   openFavoritesManagerSheet: () => showFavoritesManagerSheet(buildViewContext()),
   openExerciseGuide: (itemOrId, accentType) => showExerciseGuideModal(itemOrId, accentType, buildViewContext()),
+  setExerciseRating(exerciseId, rating) {
+    const canon = resolveCanonicalExercise(exerciseId)?.id || exerciseId;
+    const val = Math.round(Number(rating));
+    if (!canon || val < 1 || val > 5) return;
+    const nextRatings = Object.assign({}, appState.settings?.exercise_ratings || {});
+    if (val === 3) {
+      delete nextRatings[canon];
+    } else {
+      nextRatings[canon] = val;
+    }
+    const nextFavs = Object.entries(nextRatings)
+      .filter(([, r]) => r === 5)
+      .map(([id]) => id)
+      .sort();
+    appState.settings = Object.assign({}, appState.settings, {
+      exercise_ratings: nextRatings,
+      favorite_exercise_ids: nextFavs
+    });
+    const labels = {
+      1: "Bloqueado (1/5 · Evitar)",
+      2: "Afinidade 2/5 (Pouco frequente)",
+      3: "Afinidade 3/5 (Neutro)",
+      4: "Afinidade 4/5 (Gosto)",
+      5: "Favorito de topo (5/5)"
+    };
+    persistAndScheduleSync(labels[val] || "Afinidade guardada");
+  },
   toggleFavoriteExercise(exerciseId) {
     const canon = resolveCanonicalExercise(exerciseId)?.id || exerciseId;
     if (!canon) return;
-    const list = Array.isArray(appState.settings.favorite_exercise_ids)
-      ? appState.settings.favorite_exercise_ids.slice()
-      : [];
-    const idx = list.indexOf(canon);
-    let added = false;
-    if (idx >= 0) {
-      list.splice(idx, 1);
-    } else {
-      list.push(canon);
-      added = true;
-    }
-    appState.settings = Object.assign({}, appState.settings, { favorite_exercise_ids: list });
-    persistAndScheduleSync(added ? "Adicionado aos favoritos" : "Removido dos favoritos");
+    const cur = appState.settings?.exercise_ratings?.[canon] || 3;
+    actions.setExerciseRating(canon, cur === 5 ? 3 : 5);
   },
   openWorkoutSheet: (templateOrId) => showWorkoutSheet(templateOrId, buildViewContext()),
   openCreateTemplateSheet: () => showCreateTemplateSheet(buildViewContext()),
@@ -511,7 +527,7 @@ function handleQuickUrlParams() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=9").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=10").catch(() => {});
   }
 }
 

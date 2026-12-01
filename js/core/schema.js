@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   ],
   available_equipment: ["none", "wall", "chair_or_bed", "door_towel", "table"],
   favorite_exercise_ids: [],
+  exercise_ratings: {},
   workout_water_bonus_ml: 350,
   run_water_bonus_ml: 500,
   max_water_bonus_ml: 750,
@@ -268,6 +269,30 @@ export function normalizeState(raw) {
       new Set(settings.favorite_exercise_ids.map((id) => String(id || "").trim()).filter(Boolean))
     );
   }
+
+  // Migração retrocompatível: snapshots <= v9 (sem `exercise_ratings`) migram favoritos para nível 5
+  const hasRatingsField = !!(raw.settings && typeof raw.settings.exercise_ratings === "object" && raw.settings.exercise_ratings !== null && !Array.isArray(raw.settings.exercise_ratings));
+  const cleanRatings = {};
+  if (hasRatingsField) {
+    for (const [k, v] of Object.entries(raw.settings.exercise_ratings)) {
+      const id = String(k || "").trim();
+      const num = Math.round(Number(v));
+      if (id && (num === 1 || num === 2 || num === 4 || num === 5)) {
+        cleanRatings[id] = num;
+      }
+    }
+  } else {
+    for (const fid of settings.favorite_exercise_ids) {
+      cleanRatings[fid] = 5;
+    }
+  }
+  settings.exercise_ratings = cleanRatings;
+  // Espelho derivado de favoritos de topo (nível 5) para compatibilidade com leitores antigos
+  settings.favorite_exercise_ids = Object.entries(cleanRatings)
+    .filter(([, r]) => r === 5)
+    .map(([id]) => id)
+    .sort();
+
   settings.stats_start_date = /^\d{4}-\d{2}-\d{2}$/.test(String(settings.stats_start_date || ""))
     ? String(settings.stats_start_date)
     : null;
@@ -285,6 +310,20 @@ export function normalizeState(raw) {
   }
 
   return base;
+}
+
+/** Devolve a afinidade (1..5, default 3 = neutro) de um exercício no estado atual */
+export function getExerciseRating(exerciseId, state) {
+  const id = String(exerciseId || "").trim();
+  if (!id) return 3;
+  const map = state?.settings?.exercise_ratings;
+  if (map && typeof map === "object" && map[id] !== undefined) {
+    const v = Math.round(Number(map[id]));
+    if (v >= 1 && v <= 5) return v;
+  }
+  const legacyFavs = state?.settings?.favorite_exercise_ids;
+  if (Array.isArray(legacyFavs) && legacyFavs.includes(id)) return 5;
+  return 3;
 }
 
 export function newId(prefix = "id") {

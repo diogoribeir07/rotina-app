@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rotina-pwa-v9';
+const CACHE_NAME = 'rotina-pwa-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -17,6 +17,7 @@ const ASSETS = [
   './js/core/mobility-db.js',
   './js/core/workout-calculator.js',
   './js/core/exercise-guides.js',
+  './js/components/exercise-poses-data.js',
   './js/components/exercise-diagrams.js',
   './js/services/strava-ocr.js',
   './js/services/books-api.js',
