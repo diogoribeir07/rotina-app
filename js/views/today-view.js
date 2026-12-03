@@ -94,14 +94,24 @@ export function renderTodayView(container, ctx) {
               ${morningPlan.exercises.length} movimentos suaves de hoje (coluna, anca e articulações)
             </div>
           </div>
-          <button class="btn btn-sm btn-solid" style="--accent:var(--c-mobility);flex-shrink:0;" data-action="start-morning-mobility">
-            ${icon("play", 13)} Iniciar
-          </button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="icon-btn" style="width:44px;height:44px;" data-action="open-mobility-db" aria-label="Base de dados de mobilidade" title="Base de Dados">
+              ${icon("search", 16)}
+            </button>
+            <button class="btn btn-sm btn-solid" style="--accent:var(--c-mobility);flex-shrink:0;" data-action="start-morning-mobility">
+              ${icon("play", 13)} Iniciar
+            </button>
+          </div>
         </div>
       </section>
     ` : `
-      <div class="synergy-badge" style="--accent:var(--c-mobility);--accent-tint:var(--c-mobility-tint);">
-        ${icon("sun", 14)} Mobilidade matinal concluída hoje
+      <div class="header-top">
+        <div class="synergy-badge" style="--accent:var(--c-mobility);--accent-tint:var(--c-mobility-tint);">
+          ${icon("sun", 14)} Mobilidade matinal concluída hoje
+        </div>
+        <button class="btn btn-sm" style="flex-shrink:0;" data-action="open-mobility-db">
+          ${icon("search", 14)} Base Mobilidade
+        </button>
       </div>
     `}
 
@@ -302,6 +312,8 @@ export function renderTodayView(container, ctx) {
       actions.toggleHardDay();
     } else if (act === "start-morning-mobility") {
       actions.openMorningMobilitySheet();
+    } else if (act === "open-mobility-db") {
+      actions.openFavoritesManagerSheet("mobility");
     } else if (act === "start-post-run-mobility") {
       actions.openPostRunMobilitySheet(mobilityState.latestRun);
     } else if (act === "open-smart-workout") {

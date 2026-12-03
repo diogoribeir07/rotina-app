@@ -150,11 +150,14 @@ const SHELF_LABELS = { reading: "A Ler", want: "Quero Ler", finished: "Lidos" };
 
 /** Folha Editar Livro: título, autor, páginas, página atual, estante, datas, ISBN, capa + histórico */
 export function showEditBookSheet(bookId, ctx) {
-  const { state, uiState, openSheet, closeSheet, commitState } = ctx;
-  const book = (state.books || []).find((b) => b.id === bookId);
-  if (!book) return;
+  const { uiState, openSheet, closeSheet, commitState } = ctx;
+  const getBook = () => (ctx.state.books || []).find((b) => b.id === bookId);
+  if (!getBook()) return;
 
   function renderPanel(panel) {
+    const state = ctx.state;
+    const book = getBook();
+    if (!book) return closeSheet();
     const logs = (state.readingLogs || [])
       .filter((l) => l && l.book_id === book.id)
       .slice()
@@ -282,38 +285,40 @@ export function showEditBookSheet(bookId, ctx) {
       if (act === "del-log") {
         const logId = btn.dataset.logId;
         if (!window.confirm("Apagar este registo de páginas?")) return;
-        state.readingLogs = (state.readingLogs || []).filter((l) => !l || l.id !== logId);
+        ctx.state.readingLogs = (ctx.state.readingLogs || []).filter((l) => !l || l.id !== logId);
         commitState("Registo apagado");
         renderPanel(panel);
         return;
       }
 
       if (act === "save") {
+        const liveBook = getBook();
+        if (!liveBook) return closeSheet();
         const title = panel.querySelector("#ed-title").value.trim();
         if (!title) {
           panel.querySelector("#ed-title").focus();
           return;
         }
-        const total = Math.max(1, Number(totInp.value) || Number(book.total_pages) || 1);
+        const total = Math.max(1, Number(totInp.value) || Number(liveBook.total_pages) || 1);
         const current = Math.min(total, Math.max(0, Number(curInp.value) || 0));
-        const prevPage = Number(book.current_page) || 0;
+        const prevPage = Number(liveBook.current_page) || 0;
 
         if (current < prevPage) {
-          state.readingLogs = correctReadingLogsForBook(state.readingLogs, book.id, current);
+          ctx.state.readingLogs = correctReadingLogsForBook(ctx.state.readingLogs, liveBook.id, current);
         }
 
-        book.title = title;
-        book.author = panel.querySelector("#ed-author").value.trim();
-        book.total_pages = total;
-        book.current_page = current;
-        book.status = pickedStatus;
-        book.isbn = panel.querySelector("#ed-isbn").value.trim();
-        book.cover_url = sanitizeCoverUrl(panel.querySelector("#ed-cover").value.trim());
-        book.started_date = panel.querySelector("#ed-started").value || (pickedStatus === "reading" ? todayIso() : book.started_date || null);
-        book.finished_date = pickedStatus === "finished"
+        liveBook.title = title;
+        liveBook.author = panel.querySelector("#ed-author").value.trim();
+        liveBook.total_pages = total;
+        liveBook.current_page = current;
+        liveBook.status = pickedStatus;
+        liveBook.isbn = panel.querySelector("#ed-isbn").value.trim();
+        liveBook.cover_url = sanitizeCoverUrl(panel.querySelector("#ed-cover").value.trim());
+        liveBook.started_date = panel.querySelector("#ed-started").value || (pickedStatus === "reading" ? todayIso() : liveBook.started_date || null);
+        liveBook.finished_date = pickedStatus === "finished"
           ? (panel.querySelector("#ed-finished").value || todayIso())
           : (panel.querySelector("#ed-finished").value || null);
-        book.updated_at = Date.now();
+        liveBook.updated_at = Date.now();
 
         if (uiState) uiState.readingSubTab = pickedStatus;
         closeSheet();
@@ -327,7 +332,7 @@ export function showEditBookSheet(bookId, ctx) {
 
 /** Folha Adicionar Livro com Cascata Google Books + Open Library + Edição Manual */
 export function showAddBookSheet(ctx) {
-  const { state, uiState, openSheet, closeSheet, commitState } = ctx;
+  const { uiState, openSheet, closeSheet, commitState } = ctx;
   const defaultShelf = ["reading", "want", "finished"].includes(uiState?.readingSubTab) ? uiState.readingSubTab : "reading";
   let searchResults = [];
 
@@ -439,7 +444,8 @@ export function showAddBookSheet(ctx) {
         if (!title) return;
         const status = panel.querySelector("#bk-status").value;
         const totalPages = Math.max(1, Number(panel.querySelector("#bk-pages").value) || 200);
-        state.books.push({
+        if (!Array.isArray(ctx.state.books)) ctx.state.books = [];
+        ctx.state.books.push({
           id: newId("bk"),
           title,
           author: panel.querySelector("#bk-author").value.trim(),
@@ -464,8 +470,9 @@ export function showAddBookSheet(ctx) {
 
 /** Folha Atualizar Página Atual (2 toques) */
 export function showUpdatePageSheet(bookId, ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
-  const book = (state.books || []).find((b) => b.id === bookId);
+  const { openSheet, closeSheet, commitState } = ctx;
+  const getBook = () => (ctx.state.books || []).find((b) => b.id === bookId);
+  const book = getBook();
   if (!book) return;
 
   openSheet((panel) => {
@@ -503,33 +510,37 @@ export function showUpdatePageSheet(bookId, ctx) {
       if (!btn) return;
       if (btn.dataset.act === "close") return closeSheet();
       if (btn.dataset.act === "save") {
-        const startPage = Number(book.current_page) || 0;
-        const total = Number(book.total_pages) || 0;
+        const liveState = ctx.state;
+        const liveBook = getBook();
+        if (!liveBook) return closeSheet();
+        const startPage = Number(liveBook.current_page) || 0;
+        const total = Number(liveBook.total_pages) || 0;
         const endPage = Math.max(0, total > 0 ? Math.min(total, Number(inp.value) || 0) : (Number(inp.value) || 0));
         const delta = Math.max(0, endPage - startPage);
 
         if (endPage < startPage) {
           // Correção para baixo: ajusta histórico para o sync não voltar a subir a página
-          state.readingLogs = correctReadingLogsForBook(state.readingLogs, book.id, endPage);
-          if (book.status === "finished" && total > 0 && endPage < total) {
-            book.status = "reading";
-            book.finished_date = null;
+          liveState.readingLogs = correctReadingLogsForBook(liveState.readingLogs, liveBook.id, endPage);
+          if (liveBook.status === "finished" && total > 0 && endPage < total) {
+            liveBook.status = "reading";
+            liveBook.finished_date = null;
           }
         }
 
-        book.current_page = endPage;
+        liveBook.current_page = endPage;
         if (total > 0 && endPage >= total) {
-          book.status = "finished";
-          book.finished_date = todayIso();
+          liveBook.status = "finished";
+          liveBook.finished_date = todayIso();
         }
-        book.updated_at = Date.now();
+        liveBook.updated_at = Date.now();
 
         if (delta > 0) {
-          state.readingLogs.push({
+          if (!Array.isArray(liveState.readingLogs)) liveState.readingLogs = [];
+          liveState.readingLogs.push({
             id: newId("rl"),
             date: todayIso(),
             time: nowTimeHM(),
-            book_id: book.id,
+            book_id: liveBook.id,
             pages_read: delta,
             start_page: startPage,
             end_page: endPage,
@@ -547,15 +558,26 @@ export function showUpdatePageSheet(bookId, ctx) {
 
 /** Folha Cronómetro de Sessão de Leitura */
 export function showReadingTimerSheet(bookId, ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
-  const book = (state.books || []).find((b) => b.id === bookId);
+  const { openSheet, closeSheet, commitState } = ctx;
+  const getBook = () => (ctx.state.books || []).find((b) => b.id === bookId);
+  const book = getBook();
   if (!book) return;
 
-  let elapsedSec = 0;
+  let accumulatedSec = 0;
+  let resumedAtMs = Date.now();
   let running = true;
   let timerId = null;
 
+  function getElapsedSec() {
+    return running
+      ? accumulatedSec + Math.max(0, Math.floor((Date.now() - resumedAtMs) / 1000))
+      : accumulatedSec;
+  }
+
   function stop() {
+    if (running) {
+      accumulatedSec = getElapsedSec();
+    }
     if (timerId) {
       clearInterval(timerId);
       timerId = null;
@@ -584,10 +606,9 @@ export function showReadingTimerSheet(bookId, ctx) {
 
     timerId = setInterval(() => {
       if (!running) return;
-      elapsedSec += 1;
       const el = panel.querySelector("#read-timer-val");
-      if (el) el.textContent = formatClockMMSS(elapsedSec);
-    }, 1000);
+      if (el) el.textContent = formatClockMMSS(getElapsedSec());
+    }, 500);
 
     panel.onclick = (e) => {
       const btn = e.target.closest("[data-act]");
@@ -596,29 +617,40 @@ export function showReadingTimerSheet(bookId, ctx) {
         stop();
         closeSheet();
       } else if (btn.dataset.act === "toggle") {
-        running = !running;
+        if (running) {
+          accumulatedSec = getElapsedSec();
+          running = false;
+        } else {
+          resumedAtMs = Date.now();
+          running = true;
+        }
         panel.querySelector("#read-toggle-btn").textContent = running ? "Pausar" : "Retomar";
       } else if (btn.dataset.act === "finish") {
+        const finalElapsed = getElapsedSec();
         stop();
-        const startPage = Number(book.current_page) || 0;
+        const liveState = ctx.state;
+        const liveBook = getBook();
+        if (!liveBook) return closeSheet();
+        const startPage = Number(liveBook.current_page) || 0;
         const endPage = Math.max(startPage, Number(panel.querySelector("#timer-end-page").value) || startPage);
         const delta = Math.max(0, endPage - startPage);
-        const total = Number(book.total_pages) || 0;
-        book.current_page = total > 0 ? Math.min(total, endPage) : endPage;
-        if (total > 0 && book.current_page >= total) {
-          book.status = "finished";
-          book.finished_date = todayIso();
+        const total = Number(liveBook.total_pages) || 0;
+        liveBook.current_page = total > 0 ? Math.min(total, endPage) : endPage;
+        if (total > 0 && liveBook.current_page >= total) {
+          liveBook.status = "finished";
+          liveBook.finished_date = todayIso();
         }
-        book.updated_at = Date.now();
-        state.readingLogs.push({
+        liveBook.updated_at = Date.now();
+        if (!Array.isArray(liveState.readingLogs)) liveState.readingLogs = [];
+        liveState.readingLogs.push({
           id: newId("rl"),
           date: todayIso(),
           time: nowTimeHM(),
-          book_id: book.id,
+          book_id: liveBook.id,
           pages_read: delta,
           start_page: startPage,
-          end_page: book.current_page,
-          duration_sec: Math.max(60, elapsedSec),
+          end_page: liveBook.current_page,
+          duration_sec: Math.max(60, finalElapsed),
           mode: "timer",
           updated_at: Date.now()
         });
@@ -631,11 +663,13 @@ export function showReadingTimerSheet(bookId, ctx) {
 
 /** Folha Notas e Citações do Livro */
 export function showBookNotesSheet(bookId, ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
-  const book = (state.books || []).find((b) => b.id === bookId);
-  if (!book) return;
+  const { openSheet, closeSheet, commitState } = ctx;
+  const getBook = () => (ctx.state.books || []).find((b) => b.id === bookId);
+  if (!getBook()) return;
 
   function renderPanel(panel) {
+    const book = getBook();
+    if (!book) return closeSheet();
     const notes = Array.isArray(book.notes) ? book.notes.slice().reverse() : [];
     panel.innerHTML = `
       <div class="sheet-handle"></div>
@@ -673,16 +707,18 @@ export function showBookNotesSheet(bookId, ctx) {
       if (!btn) return;
       if (btn.dataset.act === "close") return closeSheet();
       if (btn.dataset.act === "add-note") {
+        const liveBook = getBook();
+        if (!liveBook) return closeSheet();
         const text = panel.querySelector("#note-text").value.trim();
         if (!text) return;
-        if (!Array.isArray(book.notes)) book.notes = [];
-        book.notes.push({
+        if (!Array.isArray(liveBook.notes)) liveBook.notes = [];
+        liveBook.notes.push({
           id: newId("nt"),
           page: Math.max(0, Number(panel.querySelector("#note-page").value) || 0),
           text,
           created_at: new Date().toISOString()
         });
-        book.updated_at = Date.now();
+        liveBook.updated_at = Date.now();
         commitState("Nota guardada");
         renderPanel(panel);
       }

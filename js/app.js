@@ -142,13 +142,21 @@ function openGuideModal(renderFn) {
   });
 }
 
+function assignAppStateInPlace(nextState) {
+  if (appState && nextState && typeof nextState === "object") {
+    for (const k of Object.keys(appState)) {
+      if (!(k in nextState)) delete appState[k];
+    }
+    Object.assign(appState, nextState);
+  } else {
+    appState = nextState;
+  }
+  return appState;
+}
+
 async function persistAndScheduleSync(toastMessage) {
   const saved = await saveAppState(appState);
-  if (appState && saved) {
-    Object.assign(appState, saved);
-  } else {
-    appState = saved;
-  }
+  assignAppStateInPlace(saved);
   renderAll();
   if (toastMessage) showToast(toastMessage);
   scheduleSync();
@@ -183,7 +191,8 @@ async function triggerSync(showResultToast = false) {
       meta: syncMeta,
       deviceName: cfg.device_name || "iPhone"
     });
-    appState = await saveAppState(res.state);
+    const saved = await saveAppState(res.state);
+    assignAppStateInPlace(saved);
     syncMeta = res.meta;
     await saveSyncMeta(syncMeta);
     syncStatus = "ok";
@@ -250,7 +259,7 @@ const actions = {
     renderAll();
   },
   openSmartPreviewSheet: (plan) => showSmartPreviewSheet(plan, buildViewContext()),
-  openFavoritesManagerSheet: () => showFavoritesManagerSheet(buildViewContext()),
+  openFavoritesManagerSheet: (initialTab = "workout") => showFavoritesManagerSheet(buildViewContext(), initialTab),
   openExerciseGuide: (itemOrId, accentType) => showExerciseGuideModal(itemOrId, accentType, buildViewContext()),
   setExerciseRating(exerciseId, rating) {
     const canon = resolveCanonicalExercise(exerciseId)?.id || exerciseId;
@@ -334,7 +343,7 @@ function buildViewContext() {
     triggerSync,
     showToast,
     replaceFullState: async (nextState) => {
-      appState = await saveAppState(nextState);
+      assignAppStateInPlace(await saveAppState(nextState));
       renderAll();
       scheduleSync();
     },
@@ -348,7 +357,7 @@ function buildViewContext() {
       });
       stampLocalChanges(appState, meta, Date.now());
       syncMeta = meta;
-      appState = await saveAppState(appState);
+      assignAppStateInPlace(await saveAppState(appState));
       await saveSyncMeta(syncMeta);
       renderAll();
       if (store.isConfigured() && navigator.onLine) {
@@ -392,7 +401,7 @@ function buildViewContext() {
       }
       stampLocalChanges(appState, meta, Date.now());
       syncMeta = meta;
-      appState = await saveAppState(appState);
+      assignAppStateInPlace(await saveAppState(appState));
       await saveSyncMeta(syncMeta);
       renderAll();
       if (store.isConfigured() && navigator.onLine) {
@@ -554,7 +563,7 @@ function handleQuickUrlParams() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=13").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=14").catch(() => {});
   }
 }
 

@@ -146,6 +146,9 @@ export function renderMoveView(container, ctx) {
     .sort((a, b) => b.rating - a.rating || a.ex.tier - b.ex.tier);
   const topRatedCount = ratedEntries.filter((x) => x.rating >= 4).length;
   const lowRatedCount = ratedEntries.filter((x) => x.rating <= 2).length;
+  const mobLikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "like").length;
+  const mobDislikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "dislike").length;
+  const totalCatalogCount = EXERCISES_DB.length + MOBILITY_DB.length;
   const openMovePickerId = uiState.openMoveRatingId || null;
   const templates = (state.workoutTemplates || []).slice().sort((a, b) => (a.sort_order || 99) - (b.sort_order || 99));
   const workouts = (state.workouts || []).slice().sort((a, b) => `${b.date} ${b.start_time || ""}`.localeCompare(`${a.date} ${a.start_time || ""}`));
@@ -215,15 +218,25 @@ export function renderMoveView(container, ctx) {
         </button>
       </section>
 
-      <!-- AFINIDADE DE EXERCÍCIOS (ESCALA 1–5 + COOLDOWN ANTI-REPETIÇÃO) -->
-      <section class="card card-reading" aria-label="Afinidade de exercícios">
+      <!-- BASE DE DADOS & AFINIDADE (55 CALISTENIA + 30 MOBILIDADE) -->
+      <section class="card card-reading" aria-label="Base de dados e afinidade de exercícios">
         <div class="card-head">
           <div class="card-label">
             <span class="card-icon-badge">${icon("starFilled", 15)}</span>
-            Afinidade de Exercícios (1–5)
+            Base de Dados &amp; Preferências
           </div>
-          <button class="btn btn-sm btn-accent" data-action="open-favorites-manager">
-            ${icon("search", 14)} Gerir (${EXERCISES_DB.length})
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-sm btn-accent" data-action="open-favorites-manager">
+              ${icon("search", 14)} Base (${totalCatalogCount})
+            </button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-sm" data-action="open-favorites-manager">
+            ${icon("dumbbell", 14)} Calistenia (${EXERCISES_DB.length})
+          </button>
+          <button class="btn btn-sm" style="color:var(--c-mobility);border-color:var(--c-mobility-border);" data-action="open-mobility-db">
+            ${icon("sun", 14)} Mobilidade (${MOBILITY_DB.length})${mobLikeCount + mobDislikeCount > 0 ? ` · ${mobLikeCount + mobDislikeCount}` : ""}
           </button>
         </div>
         ${ratedEntries.length > 0 ? `
@@ -250,7 +263,7 @@ export function renderMoveView(container, ctx) {
               `;
             }).join("")}
           </div>
-        ` : `<div class="empty-state">Todos os exercícios começam neutros (3/5). Classifica de <strong>1 (Evitar)</strong> a <strong>5 (Topo)</strong> para moldar a calculadora sem repetir sempre os mesmos.</div>`}
+        ` : `<div class="empty-state">Explora os <strong>${EXERCISES_DB.length} exercícios</strong> (1–5) e <strong>${MOBILITY_DB.length} alongamentos</strong> (Gosto / Não gosto) na Base de Dados acima.</div>`}
       </section>
 
       <!-- ROTINAS GUARDADAS -->
@@ -406,7 +419,9 @@ export function renderMoveView(container, ctx) {
       }, state, today);
       actions.openSmartPreviewSheet(plan);
     } else if (act === "open-favorites-manager") {
-      actions.openFavoritesManagerSheet();
+      actions.openFavoritesManagerSheet("workout");
+    } else if (act === "open-mobility-db") {
+      actions.openFavoritesManagerSheet("mobility");
     } else if (act === "open-guide") {
       actions.openExerciseGuide(btn.dataset.exId, "workout");
     } else if (act === "toggle-rating-picker") {
@@ -440,7 +455,7 @@ export function renderMoveView(container, ctx) {
 
 /** Pré-Visualização do Treino Calculado com botão 1-toque "Trocar exercício" */
 export function showSmartPreviewSheet(initialPlan, ctx) {
-  const { state, openSheet, closeSheet } = ctx;
+  const { openSheet, closeSheet } = ctx;
   let plan = initialPlan;
   let openPickerExId = null;
 
@@ -451,6 +466,7 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
   }
 
   function renderPanel(panel) {
+    const state = ctx.state;
     panel.innerHTML = `
       <div class="sheet-handle"></div>
       <div class="sheet-head">
@@ -521,13 +537,13 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
         ctx.actions.setExerciseRating(exId, val);
         // Se marcou como 1 (Evitar) na pré-visualização, substitui imediatamente por alternativa válida
         if (val === 1 && Number.isInteger(idx)) {
-          plan = swapWorkoutExercise(plan, idx, state);
+          plan = swapWorkoutExercise(plan, idx, ctx.state);
         }
         renderPanel(panel);
       } else if (act === "swap") {
         const idx = Number(btn.dataset.idx);
         openPickerExId = null;
-        plan = swapWorkoutExercise(plan, idx, state);
+        plan = swapWorkoutExercise(plan, idx, ctx.state);
         renderPanel(panel);
       } else if (act === "begin") {
         // Converte o plano calculado para formato de execução ativa
@@ -558,21 +574,25 @@ export function showSmartPreviewSheet(initialPlan, ctx) {
 
 /** Folha Interativa de Treino Ativo + Transição Imediata para Retorno à Calma */
 export function showWorkoutSheet(templateOrId, ctx) {
-  const { state, openSheet, closeSheet, commitState, showToast } = ctx;
+  const { openSheet, closeSheet, commitState, showToast } = ctx;
+  const initState = ctx.state;
   const tpl = typeof templateOrId === "object" && templateOrId !== null
     ? templateOrId
-    : ((state.workoutTemplates || []).find((t) => t.id === templateOrId) || state.workoutTemplates[0]);
+    : ((initState.workoutTemplates || []).find((t) => t.id === templateOrId) || initState.workoutTemplates[0]);
   if (!tpl) return;
 
   const startedAt = Date.now();
-  const restDefault = Number(tpl.rest_sec) || Number(state.settings?.default_rest_sec) || 75;
+  const restDefault = Number(tpl.rest_sec) || Number(initState.settings?.default_rest_sec) || 75;
   let restRemaining = 0;
+  let restEndsAt = 0;
   let restInterval = null;
+  let restVisHandler = null;
+  let workoutFinished = false;
   let feeling = "good";
   let openPickerExId = null;
 
   const workingExercises = (tpl.exercises || []).map((ex) => {
-    const lastPerf = getLastExercisePerformance(ex.exercise_id, state);
+    const lastPerf = getLastExercisePerformance(ex.exercise_id, initState);
     const canProgress = !tpl.isSmart && shouldSuggestProgression(ex, lastPerf);
     const numSets = Math.max(1, Number(ex.target_sets) || 3);
     const sets = [];
@@ -605,9 +625,15 @@ export function showWorkoutSheet(templateOrId, ctx) {
       clearInterval(restInterval);
       restInterval = null;
     }
+    if (restVisHandler) {
+      document.removeEventListener("visibilitychange", restVisHandler);
+      restVisHandler = null;
+    }
+    restEndsAt = 0;
   }
 
   function renderPanel(panel) {
+    const state = ctx.state;
     panel.innerHTML = `
       <div class="sheet-handle"></div>
       <div class="sheet-head">
@@ -756,7 +782,10 @@ export function showWorkoutSheet(templateOrId, ctx) {
         clearTimer();
         updateRestDisplay(panel);
       } else if (act === "finish") {
+        if (workoutFinished) return;
+        workoutFinished = true;
         clearTimer();
+        const liveState = ctx.state;
         const durationSec = Math.max(60, Math.round((Date.now() - startedAt) / 1000));
         const completedAny = workingExercises.some((ex) => ex.sets.some((s) => s.completed));
         const finalExercises = workingExercises.map((ex) => ({
@@ -765,7 +794,8 @@ export function showWorkoutSheet(templateOrId, ctx) {
           sets: ex.sets.map((s) => ({ reps: s.reps, completed: completedAny ? s.completed : true }))
         }));
         const wkId = newId("wk");
-        state.workouts.push({
+        if (!Array.isArray(liveState.workouts)) liveState.workouts = [];
+        liveState.workouts.push({
           id: wkId,
           date: todayIso(),
           start_time: nowTimeHM(),
@@ -778,7 +808,7 @@ export function showWorkoutSheet(templateOrId, ctx) {
         });
         commitState("Treino guardado! Meta de água ajustada.");
         // Abre imediatamente o Retorno à Calma Inteligente calculado para os músculos usados
-        const cooldownPlan = generatePostWorkoutMobility(finalExercises, 230, state);
+        const cooldownPlan = generatePostWorkoutMobility(finalExercises, 230, liveState);
         showDynamicMobilitySheet(cooldownPlan, { linkedWorkoutId: wkId }, ctx);
       }
     };
@@ -790,17 +820,30 @@ export function showWorkoutSheet(templateOrId, ctx) {
   }
 
   function startRestLoop(panel) {
+    const targetSec = Math.max(1, restRemaining);
     clearTimer();
-    restInterval = setInterval(() => {
-      restRemaining -= 1;
+    restRemaining = targetSec;
+    restEndsAt = Date.now() + targetSec * 1000;
+    const syncRestTick = () => {
+      if (!restEndsAt) return;
+      const next = Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
+      if (next !== restRemaining) {
+        restRemaining = next;
+        updateRestDisplay(panel);
+      }
       if (restRemaining <= 0) {
         restRemaining = 0;
         clearTimer();
+        updateRestDisplay(panel);
         playSoftBeep();
         showToast("Descanso concluído — próxima série");
       }
-      updateRestDisplay(panel);
-    }, 1000);
+    };
+    restInterval = setInterval(syncRestTick, 250);
+    restVisHandler = () => {
+      if (document.visibilityState === "visible") syncRestTick();
+    };
+    document.addEventListener("visibilitychange", restVisHandler);
   }
 
   openSheet((panel) => renderPanel(panel), () => clearTimer());
@@ -808,7 +851,7 @@ export function showWorkoutSheet(templateOrId, ctx) {
 
 /** Folha para criar nova rotina personalizada */
 export function showCreateTemplateSheet(ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
+  const { openSheet, closeSheet, commitState } = ctx;
   openSheet((panel) => {
     panel.innerHTML = `
       <div class="sheet-handle"></div>
@@ -844,13 +887,15 @@ export function showCreateTemplateSheet(ctx) {
         const name = panel.querySelector("#tpl-name").value.trim();
         const lines = panel.querySelector("#tpl-exs").value.split("\n").map((l) => l.trim()).filter(Boolean);
         if (!name || lines.length === 0) return;
-        state.workoutTemplates.push({
+        const liveState = ctx.state;
+        if (!Array.isArray(liveState.workoutTemplates)) liveState.workoutTemplates = [];
+        liveState.workoutTemplates.push({
           id: newId("tpl"),
           name,
           category: "custom",
           estimated_min: Math.max(5, Number(panel.querySelector("#tpl-min").value) || 20),
           rest_sec: Math.max(15, Number(panel.querySelector("#tpl-rest").value) || 75),
-          sort_order: state.workoutTemplates.length + 1,
+          sort_order: liveState.workoutTemplates.length + 1,
           exercises: lines.map((exName, idx) => ({
             exercise_id: `custom_${Date.now()}_${idx}`,
             name: exName,
@@ -872,7 +917,7 @@ export function showCreateTemplateSheet(ctx) {
 
 /** Folha Clean Strava: `Colar Print` (Clipboard API + Paste Event) + `Fototeca` + Manual Expansível */
 export function showRunImportSheet(opts = {}, ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
+  const { openSheet, closeSheet, commitState } = ctx;
   const startManual = !!opts.startManual;
   let formExpanded = startManual;
   let source = startManual ? "manual" : "strava_ocr";
@@ -948,7 +993,7 @@ export function showRunImportSheet(opts = {}, ctx) {
         <div id="run-pace-preview" class="status-box tabular">Pace estimado: --:-- /km</div>
 
         <button class="btn btn-solid" style="--accent:var(--c-run)" data-act="save-run">
-          ${icon("check", 16)} Guardar Corrida (+${Number(state.settings?.run_water_bonus_ml || 500)} mL água)
+          ${icon("check", 16)} Guardar Corrida (+${Number(ctx.state.settings?.run_water_bonus_ml || 500)} mL água)
         </button>
       </div>
     `;
@@ -1085,11 +1130,13 @@ export function showRunImportSheet(opts = {}, ctx) {
           notes: "",
           updated_at: Date.now()
         };
-        state.runs.push(savedRun);
+        const liveState = ctx.state;
+        if (!Array.isArray(liveState.runs)) liveState.runs = [];
+        liveState.runs.push(savedRun);
         detachPaste();
         commitState("Corrida guardada! Meta de água ajustada.");
         // Abre imediatamente o Retorno à Calma Pós-Corrida calculado
-        const cooldownPlan = generatePostRunMobility(savedRun, 240, state);
+        const cooldownPlan = generatePostRunMobility(savedRun, 240, liveState);
         showDynamicMobilitySheet(cooldownPlan, { linkedRunId: savedRun.id }, ctx);
       }
     };
@@ -1101,7 +1148,7 @@ export function showRunImportSheet(opts = {}, ctx) {
  * Apresenta primeiro o resumo opcional ("Iniciar Alongamentos" ou "Saltar") e depois o temporizador guiado.
  */
 export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
-  const { state, openSheet, closeSheet, commitState } = ctx;
+  const { openSheet, closeSheet, commitState } = ctx;
   let plan = mobilityPlan;
   if (!plan || !Array.isArray(plan.exercises) || plan.exercises.length === 0) return;
 
@@ -1110,29 +1157,46 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
   let remaining = plan.exercises[0].duration_sec;
   let running = !!metaLinks.autoStart;
   let waitingToStart = false;
+  let sessionFinished = false;
+  let lastDisliked = null; // { exercise, index }
+  let stepEndsAt = 0;
   let intervalId = null;
+  let visHandler = null;
 
   function stopTimer() {
     if (intervalId) {
       clearInterval(intervalId);
       intervalId = null;
     }
+    if (visHandler) {
+      document.removeEventListener("visibilitychange", visHandler);
+      visHandler = null;
+    }
+    stepEndsAt = 0;
     running = false;
   }
 
   function startTick(panel) {
+    const startSec = Math.max(1, remaining);
     stopTimer();
     running = true;
     waitingToStart = false;
-    intervalId = setInterval(() => {
-      remaining -= 1;
-      const tEl = panel.querySelector("#mob-timer");
-      if (tEl) tEl.textContent = formatClockMMSS(Math.max(0, remaining));
+    remaining = startSec;
+    stepEndsAt = Date.now() + startSec * 1000;
+
+    const syncTick = () => {
+      if (!running || sessionFinished) return;
+      const next = Math.max(0, Math.ceil((stepEndsAt - Date.now()) / 1000));
+      if (next !== remaining) {
+        remaining = next;
+        const tEl = panel.querySelector("#mob-timer");
+        if (tEl) tEl.textContent = formatClockMMSS(remaining);
+      }
       if (remaining <= 0) {
+        stopTimer();
         playSoftBeep();
         if (stepIdx < plan.exercises.length - 1) {
           // Termina um exercício -> avança e fica PAUSADO para dar tempo de mudar de posição
-          stopTimer();
           stepIdx += 1;
           remaining = plan.exercises[stepIdx].duration_sec;
           waitingToStart = true;
@@ -1141,12 +1205,22 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
           finishSession();
         }
       }
-    }, 1000);
+    };
+
+    intervalId = setInterval(syncTick, 250);
+    visHandler = () => {
+      if (document.visibilityState === "visible") syncTick();
+    };
+    document.addEventListener("visibilitychange", visHandler);
   }
 
   function finishSession() {
+    if (sessionFinished) return;
+    sessionFinished = true;
     stopTimer();
-    state.mobilityLogs.push({
+    const liveState = ctx.state;
+    if (!Array.isArray(liveState.mobilityLogs)) liveState.mobilityLogs = [];
+    liveState.mobilityLogs.push({
       id: newId("mob"),
       date: todayIso(),
       time: nowTimeHM(),
@@ -1162,7 +1236,22 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
     commitState("Sessão de mobilidade concluída!");
   }
 
+  function renderUndoBanner() {
+    if (!lastDisliked) return "";
+    return `
+      <div class="undo-banner" role="status">
+        <div class="sub-banner-info">
+          <div class="sub-banner-meta">Marcado <strong>Não gosto</strong>: ${esc(lastDisliked.exercise.name)}</div>
+        </div>
+        <button class="btn btn-sm" data-act="undo-dislike" style="flex-shrink:0;min-height:44px;">
+          ${icon("undo", 14)} Anular
+        </button>
+      </div>
+    `;
+  }
+
   function renderPanel(panel) {
+    const state = ctx.state;
     const exercises = plan.exercises;
     if (mode === "preview") {
       const approxMin = Math.max(3, Math.round((plan.total_sec || 240) / 60));
@@ -1173,8 +1262,13 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
             <h2 class="sheet-title">${esc(plan.title)}</h2>
             <div class="sub-banner-meta">${esc(plan.subtitle)} · <strong class="tabular">~${approxMin} min</strong></div>
           </div>
-          <button class="icon-btn" style="width:38px;height:38px;" data-act="skip" aria-label="Saltar">${icon("close", 18)}</button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="icon-btn" style="width:44px;height:44px;" data-act="open-mob-db" aria-label="Abrir base de dados de mobilidade" title="Base de Dados">${icon("search", 18)}</button>
+            <button class="icon-btn" style="width:44px;height:44px;" data-act="skip" aria-label="Saltar">${icon("close", 18)}</button>
+          </div>
         </div>
+
+        ${renderUndoBanner()}
 
         <div class="list-stack">
           ${exercises.map((ex, i) => {
@@ -1192,10 +1286,10 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
                 <button class="help-btn" data-act="guide" data-mob-id="${esc(ex.id)}" aria-label="Ver guia do alongamento">
                   ${icon("help", 18)}
                 </button>
-                <button class="mob-pref-btn like ${pref === "like" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="like" data-idx="${i}" aria-label="Gosto deste alongamento">
+                <button class="mob-pref-btn like ${pref === "like" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="like" data-idx="${i}" aria-pressed="${pref === "like" ? "true" : "false"}" aria-label="${pref === "like" ? "Desmarcar Gosto" : "Gosto deste alongamento"}">
                   ${icon("thumbUp", 16)}
                 </button>
-                <button class="mob-pref-btn dislike ${pref === "dislike" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="dislike" data-idx="${i}" aria-label="Não gosto — substituir por variante">
+                <button class="mob-pref-btn dislike ${pref === "dislike" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="dislike" data-idx="${i}" aria-pressed="${pref === "dislike" ? "true" : "false"}" aria-label="Não gosto — substituir por variante">
                   ${icon("thumbDown", 16)}
                 </button>
               </div>
@@ -1210,6 +1304,10 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
           </button>
           <button class="btn" style="flex:0 0 auto;" data-act="skip">Saltar</button>
         </div>
+
+        <button class="text-link-btn" data-act="open-mob-db">
+          ${icon("search", 14)} Gerir Base de Dados de Mobilidade (${MOBILITY_DB.length})
+        </button>
       `;
     } else {
       const ex = exercises[stepIdx];
@@ -1222,8 +1320,12 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
         <div class="sheet-handle"></div>
         <div class="sheet-head">
           <h2 class="sheet-title">${esc(plan.title)}</h2>
-          <button class="icon-btn" style="width:38px;height:38px;" data-act="skip" aria-label="Fechar">${icon("close", 18)}</button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="icon-btn" style="width:44px;height:44px;" data-act="open-mob-db" aria-label="Abrir base de dados de mobilidade" title="Base de Dados">${icon("search", 18)}</button>
+            <button class="icon-btn" style="width:44px;height:44px;" data-act="skip" aria-label="Fechar">${icon("close", 18)}</button>
+          </div>
         </div>
+        ${renderUndoBanner()}
         <div class="synergy-badge tabular" style="--accent:var(--c-mobility);--accent-tint:var(--c-mobility-tint);">
           Movimento ${stepIdx + 1} de ${exercises.length}${ex.bilateral ? " · Troca de lado a meio" : ""}
         </div>
@@ -1244,10 +1346,10 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
             <button class="btn" data-act="next-step">${isLast ? "Concluir" : "Seguinte"}</button>
           </div>
           <div class="mob-pref-bar" style="margin-top:4px;">
-            <button class="btn btn-sm like ${pref === "like" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="like" data-idx="${stepIdx}">
-              ${icon("thumbUp", 15)} Gosto
+            <button class="btn btn-sm like ${pref === "like" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="like" data-idx="${stepIdx}" aria-pressed="${pref === "like" ? "true" : "false"}">
+              ${icon("thumbUp", 15)} ${pref === "like" ? "Gosto ✓" : "Gosto"}
             </button>
-            <button class="btn btn-sm dislike ${pref === "dislike" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="dislike" data-idx="${stepIdx}">
+            <button class="btn btn-sm dislike ${pref === "dislike" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(ex.id)}" data-pref="dislike" data-idx="${stepIdx}" aria-pressed="${pref === "dislike" ? "true" : "false"}">
               ${icon("thumbDown", 15)} Não gosto
             </button>
           </div>
@@ -1262,16 +1364,39 @@ export function showDynamicMobilitySheet(mobilityPlan, metaLinks = {}, ctx) {
       if (act === "skip") {
         stopTimer();
         closeSheet();
+      } else if (act === "open-mob-db") {
+        stopTimer();
+        ctx.actions.openFavoritesManagerSheet("mobility");
       } else if (act === "guide") {
         ctx.actions.openExerciseGuide(btn.dataset.mobId, "mobility");
+      } else if (act === "undo-dislike" && lastDisliked) {
+        const { exercise, index } = lastDisliked;
+        lastDisliked = null;
+        ctx.actions.setMobilityPref(exercise.id, null);
+        if (plan.exercises[index]) {
+          const restored = plan.exercises.slice();
+          restored[index] = exercise;
+          plan = Object.assign({}, plan, {
+            exercises: restored,
+            total_sec: restored.reduce((s, x) => s + (x.duration_sec || 40), 0)
+          });
+          if (mode === "active" && index === stepIdx) {
+            stopTimer();
+            remaining = exercise.duration_sec;
+            waitingToStart = true;
+          }
+        }
+        renderPanel(panel);
       } else if (act === "mob-pref") {
         const mobId = btn.dataset.mobId;
         const pref = btn.dataset.pref;
         const idx = Number(btn.dataset.idx);
+        const prevEx = Number.isInteger(idx) ? plan.exercises[idx] : null;
         const saved = ctx.actions.setMobilityPref(mobId, pref);
-        // Ao marcar Não gosto, troca imediatamente por variante equivalente
+        // Ao marcar Não gosto, troca imediatamente por variante equivalente e mostra banner "Anular"
         if (saved === "dislike" && Number.isInteger(idx)) {
-          plan = swapMobilityExercise(plan, idx, state);
+          if (prevEx) lastDisliked = { exercise: prevEx, index: idx };
+          plan = swapMobilityExercise(plan, idx, ctx.state);
           if (mode === "active" && idx === stepIdx) {
             stopTimer();
             remaining = plan.exercises[stepIdx].duration_sec;
@@ -1324,12 +1449,13 @@ export function showPostRunMobilitySheet(runObj, ctx) {
   showDynamicMobilitySheet(plan, { linkedRunId: runObj?.id || null, autoStart: false }, ctx);
 }
 
-/** Folha para explorar e classificar Calistenia (1–5) e Mobilidade (Gosto / Não gosto) */
-export function showFavoritesManagerSheet(ctx) {
-  const { state, openSheet, closeSheet, actions } = ctx;
-  let catalogTab = "workout"; // "workout" | "mobility"
+/** Folha Base de Dados para explorar, pesquisar e classificar Calistenia (1–5) e Mobilidade (Gosto / Não gosto) */
+export function showFavoritesManagerSheet(ctx, initialTab = "workout") {
+  const { openSheet, closeSheet, actions } = ctx;
+  let catalogTab = initialTab === "mobility" ? "mobility" : "workout"; // "workout" | "mobility"
   let filterKey = "all";
   let mobFilterKey = "all";
+  let searchQuery = "";
   let openPickerExId = null;
 
   const FILTERS = [
@@ -1351,23 +1477,25 @@ export function showFavoritesManagerSheet(ctx) {
     { id: "post_run", label: "Pós-Corrida" }
   ];
 
-  function renderPanel(panel) {
-    const isMobTab = catalogTab === "mobility";
-    const topCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) >= 4).length;
-    const blockedCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) === 1).length;
-    const mobLikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "like").length;
-    const mobDislikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "dislike").length;
+  function matchesSearch(name) {
+    if (!searchQuery) return true;
+    const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    return norm(name).includes(norm(searchQuery));
+  }
 
-    let bodyListHtml = "";
+  function buildBodyHtml() {
+    const state = ctx.state;
+    const isMobTab = catalogTab === "mobility";
     if (!isMobTab) {
       const list = EXERCISES_DB.filter((e) => {
+        if (!matchesSearch(e.name)) return false;
         const r = exerciseRating(e.id, state);
         if (filterKey === "all") return true;
         if (filterKey === "liked") return r >= 4;
         if (filterKey === "low") return r <= 2;
         return e.zone === filterKey;
       });
-      bodyListHtml = `
+      return `
         <div class="chip-row">
           ${FILTERS.map((z) => `
             <button class="chip-btn ${filterKey === z.id ? "active" : ""}" style="--accent:var(--c-reading);--accent-tint:var(--c-reading-tint);--accent-border:var(--c-reading-border);" data-zone="${z.id}">${z.label}</button>
@@ -1397,56 +1525,85 @@ export function showFavoritesManagerSheet(ctx) {
           }).join("") : `<div class="empty-state">Sem exercícios neste filtro.</div>`}
         </div>
       `;
-    } else {
-      const mList = MOBILITY_DB.filter((m) => {
-        const pref = getMobilityPref(m.id, state);
-        if (mobFilterKey === "all") return true;
-        if (mobFilterKey === "like") return pref === "like";
-        if (mobFilterKey === "dislike") return pref === "dislike";
-        return m.contexts.includes(mobFilterKey);
-      });
-      bodyListHtml = `
-        <div class="chip-row">
-          ${MOB_FILTERS.map((f) => `
-            <button class="chip-btn ${mobFilterKey === f.id ? "active" : ""}" style="--accent:var(--c-mobility);--accent-tint:var(--c-mobility-tint);--accent-border:var(--c-mobility-border);" data-mob-filter="${f.id}">${f.label}</button>
-          `).join("")}
-        </div>
-        <div class="list-stack">
-          ${mList.length > 0 ? mList.map((m) => {
-            const pref = getMobilityPref(m.id, state);
-            const statusTxt = pref === "like" ? "Gosto" : pref === "dislike" ? "Não gosto (excluído)" : "Neutro";
-            return `
-              <div class="log-item">
-                <div class="sub-banner-info">
-                  <div class="sub-banner-title">${esc(m.name)}</div>
-                  <div class="sub-banner-meta tabular">${m.duration_sec}s · ${statusTxt}</div>
-                </div>
-                <div style="display:flex;gap:6px;flex-shrink:0;">
-                  <button class="help-btn" data-act="mob-guide" data-mob-id="${esc(m.id)}" aria-label="Ver guia do alongamento">
-                    ${icon("help", 18)}
-                  </button>
-                  <button class="mob-pref-btn like ${pref === "like" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(m.id)}" data-pref="like" aria-label="Gosto">
-                    ${icon("thumbUp", 16)}
-                  </button>
-                  <button class="mob-pref-btn dislike ${pref === "dislike" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(m.id)}" data-pref="dislike" aria-label="Não gosto">
-                    ${icon("thumbDown", 16)}
-                  </button>
-                </div>
-              </div>
-            `;
-          }).join("") : `<div class="empty-state">Sem alongamentos neste filtro.</div>`}
-        </div>
-      `;
     }
+
+    const mList = MOBILITY_DB.filter((m) => {
+      if (!matchesSearch(m.name)) return false;
+      const pref = getMobilityPref(m.id, state);
+      if (mobFilterKey === "all") return true;
+      if (mobFilterKey === "like") return pref === "like";
+      if (mobFilterKey === "dislike") return pref === "dislike";
+      return m.contexts.includes(mobFilterKey);
+    });
+    return `
+      <div class="chip-row">
+        ${MOB_FILTERS.map((f) => `
+          <button class="chip-btn ${mobFilterKey === f.id ? "active" : ""}" style="--accent:var(--c-mobility);--accent-tint:var(--c-mobility-tint);--accent-border:var(--c-mobility-border);" data-mob-filter="${f.id}">${f.label}</button>
+        `).join("")}
+      </div>
+      <div class="list-stack">
+        ${mList.length > 0 ? mList.map((m) => {
+          const pref = getMobilityPref(m.id, state);
+          const statusTxt = pref === "like"
+            ? "Gosto · toca novamente p/ desmarcar"
+            : pref === "dislike"
+              ? "Não gosto · toca novamente p/ desmarcar"
+              : "Neutro";
+          return `
+            <div class="log-item">
+              <div class="sub-banner-info">
+                <div class="sub-banner-title">${esc(m.name)}</div>
+                <div class="sub-banner-meta tabular">${m.duration_sec}s · ${statusTxt}</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                <button class="help-btn" data-act="mob-guide" data-mob-id="${esc(m.id)}" aria-label="Ver guia do alongamento">
+                  ${icon("help", 18)}
+                </button>
+                <button class="mob-pref-btn like ${pref === "like" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(m.id)}" data-pref="like" aria-pressed="${pref === "like" ? "true" : "false"}" aria-label="${pref === "like" ? "Desmarcar Gosto" : "Gosto"}">
+                  ${icon("thumbUp", 16)}
+                </button>
+                <button class="mob-pref-btn dislike ${pref === "dislike" ? "active" : ""}" data-act="mob-pref" data-mob-id="${esc(m.id)}" data-pref="dislike" aria-pressed="${pref === "dislike" ? "true" : "false"}" aria-label="${pref === "dislike" ? "Desmarcar Não gosto" : "Não gosto"}">
+                  ${icon("thumbDown", 16)}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="empty-state">Sem alongamentos neste filtro.</div>`}
+      </div>
+    `;
+  }
+
+  function updateHeaderStats(panel) {
+    const state = ctx.state;
+    const isMobTab = catalogTab === "mobility";
+    const topCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) >= 4).length;
+    const blockedCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) === 1).length;
+    const mobLikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "like").length;
+    const mobDislikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "dislike").length;
+    const subEl = panel.querySelector("#db-subtitle");
+    if (subEl) {
+      subEl.textContent = isMobTab
+        ? `${mobLikeCount} gosto · ${mobDislikeCount} não gosto · toca novamente para desmarcar`
+        : `${topCount} preferidos (4–5) · ${blockedCount} bloqueados (1) · default 3`;
+    }
+  }
+
+  function renderPanel(panel) {
+    const state = ctx.state;
+    const isMobTab = catalogTab === "mobility";
+    const topCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) >= 4).length;
+    const blockedCount = EXERCISES_DB.filter((e) => exerciseRating(e.id, state) === 1).length;
+    const mobLikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "like").length;
+    const mobDislikeCount = MOBILITY_DB.filter((m) => getMobilityPref(m.id, state) === "dislike").length;
 
     panel.innerHTML = `
       <div class="sheet-handle"></div>
       <div class="sheet-head">
         <div>
-          <h2 class="sheet-title">${isMobTab ? "Mobilidade (Gosto / Não gosto)" : "Afinidade de Exercícios (1–5)"}</h2>
-          <div class="sub-banner-meta tabular">${isMobTab ? `${mobLikeCount} gosto · ${mobDislikeCount} não gosto · substituição automática` : `${topCount} preferidos (4–5) · ${blockedCount} bloqueados (1) · default 3`}</div>
+          <h2 class="sheet-title">${isMobTab ? "Base de Dados · Mobilidade" : "Base de Dados · Calistenia"}</h2>
+          <div id="db-subtitle" class="sub-banner-meta tabular">${isMobTab ? `${mobLikeCount} gosto · ${mobDislikeCount} não gosto · toca novamente para desmarcar` : `${topCount} preferidos (4–5) · ${blockedCount} bloqueados (1) · default 3`}</div>
         </div>
-        <button class="icon-btn" style="width:38px;height:38px;" data-act="close" aria-label="Fechar">${icon("close", 18)}</button>
+        <button class="icon-btn" style="width:44px;height:44px;" data-act="close" aria-label="Fechar">${icon("close", 18)}</button>
       </div>
 
       <div class="segmented segmented-2" role="tablist">
@@ -1454,8 +1611,23 @@ export function showFavoritesManagerSheet(ctx) {
         <button class="seg-btn ${isMobTab ? "active" : ""}" data-cat-tab="mobility" data-accent="mobility">Mobilidade (${MOBILITY_DB.length})</button>
       </div>
 
-      ${bodyListHtml}
+      <div class="field">
+        <input id="db-search-input" type="search" value="${esc(searchQuery)}" placeholder="${isMobTab ? "Pesquisar alongamento..." : "Pesquisar exercício..."}" aria-label="Pesquisar na base de dados" />
+      </div>
+
+      <div id="db-body-wrap" class="list-stack">
+        ${buildBodyHtml()}
+      </div>
     `;
+
+    const searchInp = panel.querySelector("#db-search-input");
+    if (searchInp) {
+      searchInp.oninput = () => {
+        searchQuery = searchInp.value.trim();
+        const wrap = panel.querySelector("#db-body-wrap");
+        if (wrap) wrap.innerHTML = buildBodyHtml();
+      };
+    }
 
     panel.onclick = (e) => {
       const catBtn = e.target.closest("[data-cat-tab]");
@@ -1469,13 +1641,15 @@ export function showFavoritesManagerSheet(ctx) {
       if (zBtn) {
         filterKey = zBtn.dataset.zone;
         openPickerExId = null;
-        renderPanel(panel);
+        const wrap = panel.querySelector("#db-body-wrap");
+        if (wrap) wrap.innerHTML = buildBodyHtml();
         return;
       }
       const mBtn = e.target.closest("[data-mob-filter]");
       if (mBtn) {
         mobFilterKey = mBtn.dataset.mobFilter;
-        renderPanel(panel);
+        const wrap = panel.querySelector("#db-body-wrap");
+        if (wrap) wrap.innerHTML = buildBodyHtml();
         return;
       }
       const btn = e.target.closest("[data-act]");
@@ -1491,19 +1665,24 @@ export function showFavoritesManagerSheet(ctx) {
       }
       if (btn.dataset.act === "mob-pref") {
         actions.setMobilityPref(btn.dataset.mobId, btn.dataset.pref);
-        renderPanel(panel);
+        updateHeaderStats(panel);
+        const wrap = panel.querySelector("#db-body-wrap");
+        if (wrap) wrap.innerHTML = buildBodyHtml();
         return;
       }
       if (btn.dataset.act === "toggle-rating-picker") {
         const exId = btn.dataset.exId;
         openPickerExId = openPickerExId === exId ? null : exId;
-        renderPanel(panel);
+        const wrap = panel.querySelector("#db-body-wrap");
+        if (wrap) wrap.innerHTML = buildBodyHtml();
         return;
       }
       if (btn.dataset.act === "set-rating") {
         openPickerExId = null;
         actions.setExerciseRating(btn.dataset.exId, Number(btn.dataset.rating));
-        renderPanel(panel);
+        updateHeaderStats(panel);
+        const wrap = panel.querySelector("#db-body-wrap");
+        if (wrap) wrap.innerHTML = buildBodyHtml();
       }
     };
   }
@@ -1603,13 +1782,18 @@ export function showExerciseGuideModal(itemOrId, accentType, ctx) {
       ${canonMob ? `
         <div class="field">
           <label>Preferência na mobilidade (${mobPrefLabel})</label>
-          <div class="mob-pref-bar">
-            <button class="btn btn-sm like ${curMobPref === "like" ? "active" : ""}" data-act="guide-mob-pref" data-pref="like">
+          <div class="mob-pref-bar ${curMobPref ? "has-clear" : ""}">
+            <button class="btn btn-sm like ${curMobPref === "like" ? "active" : ""}" data-act="guide-mob-pref" data-pref="like" aria-pressed="${curMobPref === "like" ? "true" : "false"}">
               ${icon("thumbUp", 15)} Gosto
             </button>
-            <button class="btn btn-sm dislike ${curMobPref === "dislike" ? "active" : ""}" data-act="guide-mob-pref" data-pref="dislike">
+            <button class="btn btn-sm dislike ${curMobPref === "dislike" ? "active" : ""}" data-act="guide-mob-pref" data-pref="dislike" aria-pressed="${curMobPref === "dislike" ? "true" : "false"}">
               ${icon("thumbDown", 15)} Não gosto
             </button>
+            ${curMobPref ? `
+              <button class="btn btn-sm" data-act="guide-mob-pref" data-pref="neutral" aria-label="Desmarcar preferência">
+                ${icon("undo", 14)} Desmarcar
+              </button>
+            ` : ""}
           </div>
         </div>
       ` : ""}
@@ -1635,7 +1819,8 @@ export function showExerciseGuideModal(itemOrId, accentType, ctx) {
       }
       const mobPrefBtn = e.target.closest('[data-act="guide-mob-pref"]');
       if (mobPrefBtn && canonMob) {
-        ctx.actions.setMobilityPref(canonMob.id, mobPrefBtn.dataset.pref);
+        const prefVal = mobPrefBtn.dataset.pref === "neutral" ? null : mobPrefBtn.dataset.pref;
+        ctx.actions.setMobilityPref(canonMob.id, prefVal);
         renderGuideBody();
         return;
       }

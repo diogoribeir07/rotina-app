@@ -17,7 +17,8 @@ function esc(str) {
 }
 
 export function showSettingsSheet(ctx) {
-  const { state, today, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState, wipeCollections, setTodayReadingPages, forcePushCloud } = ctx;
+  const { today, actions, openSheet, closeSheet, commitState, triggerSync, showToast, replaceFullState, wipeCollections, setTodayReadingPages, forcePushCloud } = ctx;
+  const state = ctx.state;
   const todayPages = getDailyReadingSummary(today, state).pages;
   const cfg = loadCloudConfig();
   const s = state.settings;
@@ -122,6 +123,16 @@ export function showSettingsSheet(ctx) {
         <button class="btn btn-solid" style="--accent:var(--c-workout)" data-act="save-prefs">${icon("check", 16)} Guardar Preferências</button>
       </section>
 
+      <!-- BASE DE DADOS (CALISTENIA + MOBILIDADE) -->
+      <section class="card card-mobility" style="padding:14px;">
+        <div class="card-label">${icon("search", 15)} Base de Dados de Exercícios</div>
+        <div class="sub-banner-meta">Explora os 55 exercícios de calistenia (escala 1–5) e 30 alongamentos de mobilidade (Gosto / Não gosto).</div>
+        <div class="btn-row">
+          <button class="btn btn-sm" data-act="open-db-workout">${icon("dumbbell", 14)} Calistenia (55)</button>
+          <button class="btn btn-sm btn-accent" data-act="open-db-mobility">${icon("sun", 14)} Mobilidade (30)</button>
+        </div>
+      </section>
+
       <!-- BACKUP LOCAL -->
       <section class="card" style="padding:14px;">
         <div class="card-label" style="color:var(--text-secondary);">${icon("download", 15)} Soberania de Dados (Backup Local)</div>
@@ -203,14 +214,22 @@ export function showSettingsSheet(ctx) {
       const msgBox = panel.querySelector("#gh-test-msg");
 
       if (act === "close") return closeSheet();
+      if (act === "open-db-workout") {
+        actions.openFavoritesManagerSheet("workout");
+        return;
+      }
+      if (act === "open-db-mobility") {
+        actions.openFavoritesManagerSheet("mobility");
+        return;
+      }
       if (act === "stats-start-today") {
-        state.settings = Object.assign({}, state.settings, { stats_start_date: today });
+        ctx.state.settings = Object.assign({}, ctx.state.settings, { stats_start_date: today });
         closeSheet();
         commitState(`Estatísticas a contar desde hoje (${today})`);
         return;
       }
       if (act === "stats-start-clear") {
-        state.settings = Object.assign({}, state.settings, { stats_start_date: null });
+        ctx.state.settings = Object.assign({}, ctx.state.settings, { stats_start_date: null });
         closeSheet();
         commitState("Filtro de data das estatísticas removido");
         return;
@@ -240,7 +259,7 @@ export function showSettingsSheet(ctx) {
         return;
       }
       if (act === "export-json") {
-        exportStateAsJson(state);
+        exportStateAsJson(ctx.state);
         showToast("Backup JSON transferido");
       } else if (act === "test-gh") {
         const formCfg = readFormCfg();
@@ -275,7 +294,7 @@ export function showSettingsSheet(ctx) {
           const label = panel.querySelector(`input[data-c-label="${idx}"]`).value.trim() || `${ml} mL`;
           return { id: `c${idx + 1}`, label, ml };
         });
-        state.settings = Object.assign({}, state.settings, {
+        ctx.state.settings = Object.assign({}, ctx.state.settings, {
           user_name: panel.querySelector("#set-name").value.trim() || "Diogo",
           base_water_ml: Math.max(500, Number(panel.querySelector("#set-water").value) || 2000),
           run_water_bonus_ml: Math.max(0, Number(panel.querySelector("#set-bonus-run").value) || 500),
